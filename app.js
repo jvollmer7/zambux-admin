@@ -436,8 +436,17 @@
         (t.tabc_check_note ? '<div class="sm2" style="margin-bottom:6px">' + esc(t.tabc_check_note) + '</div>' : '') +
         '<div class="sm2" style="margin-bottom:8px">' + esc(TABC_STATUS[t.tabc_check_status] || 'Not checked yet.') + '</div>' +
         (t.tabc_verified ? '<div style="color:#15803D;font-weight:700">Permit confirmed</div><button class="btn danger sm" id="d-tabcoff" style="margin-top:6px">Remove confirmation</button>'
-                         : '<button class="btn pri sm" id="d-tabcon">I checked it. Confirm permit</button>') + '</div>';
-      var on = $('d-tabcon'), off = $('d-tabcoff');
+                         : '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri sm" id="d-tabcon">I checked it. Confirm permit</button>' +
+          (t.tabc_check_status === 'rejected' ? '' : '<button class="btn danger sm" id="d-tabcno">Can&rsquo;t confirm&hellip;</button>') + '</div>' +
+          '<div id="d-tabcbox" hidden style="margin-top:10px"><label class="field"><span class="lbl">Reason (the owner will read this)</span><textarea id="d-tabcwhy" maxlength="300"></textarea></label>' +
+          '<div class="sm2" style="margin:6px 0">The business stays approved and can keep posting zambux. It cannot post happy hours with this permit.</div>' +
+          '<button class="btn danger sm" id="d-tabcnogo">Turn down permit</button></div>') + '</div>';
+      var on = $('d-tabcon'), off = $('d-tabcoff'), no = $('d-tabcno');
+      if (no) no.onclick = function () { $('d-tabcbox').hidden = false; $('d-tabcwhy').focus(); };
+      if (no) $('d-tabcnogo').onclick = function () {
+        var why = $('d-tabcwhy').value.trim(), go2 = $('d-tabcnogo'); if (!why) { msg('Add a short reason first.'); return; }
+        run(go2, function () { return api.rejectTabc(b.id, why).then(function () { return done('Permit turned down for ' + b.name + '. The business is still approved.'); }); });
+      };
       if (on) on.onclick = function () { on.disabled = true; api.setTabc(b.id, true).then(function () { state.notice = 'TABC permit confirmed for ' + b.name + '.'; state.drawer = null; return reload(); }).catch(function (e) { msg(friendly(e)); on.disabled = false; }); };
       if (off) off.onclick = function () { off.disabled = true; api.setTabc(b.id, false).then(function () { state.notice = 'Confirmation removed for ' + b.name + '.'; state.drawer = null; return reload(); }).catch(function (e) { msg(friendly(e)); off.disabled = false; }); };
     }).catch(function () {});
