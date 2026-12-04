@@ -145,7 +145,7 @@
       reviewHH: function (id) { demoHH = demoHH.filter(function (h) { return h.business_id !== id; }); return p({}); },
       tabc: function () { return p({ tabc_permit: 'MB188256', tabc_verified: false, tabc_check_status: 'review', tabc_check_note: 'TABC: OLIVE GARDEN OF TEXAS #1044 (OLIVE GARDEN OF TEXAS LLC), 8833 BURNET RD, Austin 78757. Type MB, Active, expires 2027-07-31. Business gave: Corner Taqueria, 5 E 6th St 78701. Doesn\'t match: name and address.' }); },
       setTabc: function () { return p({}); },
-      tabcQueue: function () { return p([{ business_id: 'hh2', name: 'Corner Taqueria', street: '5 E 6th St', city: 'Austin', zip: '78701', plan: 'starter', permit: 'BG555555', check_status: 'review', check_note: 'TABC: SOMEONE ELSES BAR, 900 ELM ST. Doesn\'t match: name.', tries: 2, requested: true }]); },
+      tabcQueue: function () { return p([{ business_id: 'demo-4', name: 'Corner Taqueria', street: '5 E 6th St', city: 'Austin', zip: '78701', plan: 'starter', permit: 'BG555555', check_status: 'review', check_note: 'TABC: SOMEONE ELSES BAR, 900 ELM ST. Doesn\'t match: name.', tries: 2, requested: true }, { business_id: 'demo-60', name: demoRows[60].name, street: demoRows[60].street, city: 'Austin', zip: demoRows[60].zip, plan: demoRows[60].plan, permit: 'MB000000', check_status: 'not_found', check_note: null, tries: 1, requested: false }]); },
       rejectTabc: function () { return p({}); },
       list: function (f) { var r = demoFilter(f); return p({ total: r.length, rows: r.slice((f.page - 1) * f.size, f.page * f.size) }); },
       approve: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = true; b.waiting_hours = null; return p({}); },
@@ -273,6 +273,21 @@
   function planPill(p) { return p === 'pro' ? pill('Pro', '#0B2545', '#fff') : p === 'starter' ? pill('Starter', '#D6E6FB', '#0B2545') : pill('Free', '#E6EEF9', '#0B2545'); }
   function statusPill(b) { return b.verified ? pill('Approved', '#DCFCE7', '#14532D') : pill('Pending', '#FFF1E0', '#7A3A00'); }
 
+  function permitFor(id) { return (state.permits || []).filter(function (x) { return x.business_id === id; })[0] || null; }
+  function permitTag(id) {
+    var x = permitFor(id); if (!x) return '';
+    return '<div style="margin-top:4px">' + pill(x.requested ? 'Owner asked' : 'Permit to check', '#FF7A00', '#0B2545') + '</div>';
+  }
+  // A line above the list, so a waiting permit is seen even when its business is on another page or filtered out.
+  function permitNotice() {
+    var q = state.permits; if (!q || !q.length) return '';
+    var names = q.slice(0, 5).map(function (x) {
+      return '<button type="button" data-permit="' + esc(x.business_id) + '" style="background:none;border:0;padding:0;font:inherit;font-weight:700;color:#0B2545;text-decoration:underline;cursor:pointer">' + esc(x.name) + '</button>' + (x.requested ? ' <span class="sm2">(owner asked)</span>' : '');
+    }).join(', ');
+    return '<section class="card" role="status" style="border:1.5px dashed #FF7A00;padding:12px 14px;margin-bottom:14px"><b>' + q.length + (q.length === 1 ? ' permit' : ' permits') + ' to check:</b> ' + names +
+      (q.length > 5 ? ' and ' + (q.length - 5) + ' more on <a href="#/overview">Overview</a>' : '') + '</section>';
+  }
+
   function businessesPage(q) {
     var f = filtersFromQ(q), L = state.list;
     var verts = (state.overview ? state.overview.by_industry : []).map(function (i) { return i.vertical; });
@@ -292,12 +307,12 @@
       table = '<div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th class="n">Zambux, 30d</th><th class="n">Show-up</th><th class="n">Projected MRR</th></tr></thead><tbody>' +
         L.rows.map(function (b) {
           var open = state.drawer && state.drawer.id === b.id;
-          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.wants_plan && b.wants_plan.length ? ' <span class="sm2">wants ' + esc(b.wants_plan.join(', ')) + '</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + money(b.mrr_cents) + '</td></tr>';
+          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.wants_plan && b.wants_plan.length ? ' <span class="sm2">wants ' + esc(b.wants_plan.join(', ')) + '</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + money(b.mrr_cents) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     var total = L ? L.total : 0, from = total ? (f.page - 1) * f.size + 1 : 0, to = Math.min(total, f.page * f.size), pages = Math.max(1, Math.ceil(total / f.size));
     var pager = '<div class="pager"><span class="sm2">' + (L ? 'Showing ' + num(from) + ' to ' + num(to) + ' of ' + num(total) : '') + '</span><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="sm2">Rows ' + sel('f-size', String(f.size), [['25', '25'], ['50', '50'], ['100', '100']]) + '</label><button class="btn sm" id="prev"' + (f.page <= 1 ? ' disabled' : '') + '>Previous</button><span>Page ' + f.page + ' of ' + pages + '</span><button class="btn sm" id="next"' + (f.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';
-    var body = '<div class="tabs" role="group" aria-label="Saved views">' + tabs + '</div>' + filters + '<section class="card" style="padding:6px 14px 14px">' + table + pager + '</section>';
+    var body = permitNotice() + '<div class="tabs" role="group" aria-label="Saved views">' + tabs + '</div>' + filters + '<section class="card" style="padding:6px 14px 14px">' + table + pager + '</section>';
     return shell('businesses', body, { title: 'Businesses', sub: L ? num(L.total) + ' match your filters. Only ' + f.size + ' are loaded at a time, so this stays fast at any size.' : '' });
   }
 
@@ -372,6 +387,13 @@
         var open = function () { var id = row.getAttribute('data-open'); state.drawer = state.list.rows.filter(function (b) { return b.id === id; })[0] || null; state.error = null; state.notice = null; render(); };
         row.onclick = open; row.onkeydown = function (e) { if (e.key === 'Enter') open(); };
       });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-permit]'), function (el) {
+        el.onclick = function () {
+          var id = el.getAttribute('data-permit'), x = permitFor(id);
+          var row = state.list ? state.list.rows.filter(function (b) { return b.id === id; })[0] : null;
+          if (row) { state.drawer = row; state.error = null; state.notice = null; render(); } else if (x) go('businesses', { q: x.name, open: id });
+        };
+      });
     }
     if (r.page === 'overview') {
       Array.prototype.forEach.call(document.querySelectorAll('[data-tabc-ok]'), function (b) {
@@ -441,7 +463,7 @@
     state.loading = true; state.error = null;
     var jobs = [api.overview().then(function (o) { state.overview = o; })];
     // The waitlist card is optional: if its database function isn't there yet, the page simply leaves the card out.
-    if (r.page === 'overview') jobs.push(api.tabcQueue().then(function (q) { state.permits = q; }).catch(function () { state.permits = null; }));
+    if (r.page === 'overview' || r.page === 'businesses') jobs.push(api.tabcQueue().then(function (q) { state.permits = q; }).catch(function () { state.permits = null; }));
     if (r.page === 'overview') jobs.push(api.pendingHH().then(function (h) { state.hh = h; }).catch(function () { state.hh = null; }));
     if (r.page === 'overview') jobs.push(api.waitlist().then(function (w) { state.waitlist = w; }).catch(function () { state.waitlist = null; }));
     if (r.page === 'businesses') jobs.push(api.list(filtersFromQ(r.q)).then(function (l) { state.list = l; }));
