@@ -66,7 +66,7 @@
     waitlist: function () { return sb.rpc('admin_waitlist').then(unwrap); },
     pendingHH: function () { return sb.rpc('admin_pending_happy_hours').then(unwrap); },
     reviewHH: function (id, approve, note) { return sb.rpc('admin_review_happy_hour', { p_business_id: id, p_approve: approve, p_note: note || null }).then(unwrap); },
-    tabc: function (id) { return sb.from('businesses').select('tabc_permit,tabc_verified,tabc_check_status,tabc_check_note').eq('id', id).maybeSingle().then(unwrap); },
+    tabc: function (id) { return sb.rpc('admin_business_tabc', { p_business_id: id }).then(unwrap); },
     setTabc: function (id, v) { return sb.rpc('admin_set_tabc_verified', { p_business_id: id, p_verified: v }).then(unwrap); },
     tabcQueue: function () { return sb.rpc('admin_tabc_queue').then(unwrap); },
     rejectTabc: function (id, note) { return sb.rpc('admin_reject_tabc', { p_business_id: id, p_note: note }).then(unwrap); }
