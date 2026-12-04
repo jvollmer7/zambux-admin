@@ -43,10 +43,11 @@
     review: 'The automatic check found something that does not match. Compare TABC\'s record with the business, and confirm only if it is the same business.',
     inactive: 'TABC lists this permit as not active.',
     not_found: 'TABC has no record of this number.',
+    rejected: 'Turned down by hand.',
     error: 'TABC could not be reached for the automatic check. Look it up on tabc.texas.gov (Public Inquiry) and confirm by hand.'
   };
   var $app = document.getElementById('app');
-  var state = { user: null, overview: null, list: null, waitlist: null, hh: null, loading: false, error: null, drawer: null, notice: null };
+  var state = { user: null, overview: null, list: null, waitlist: null, hh: null, permits: null, loading: false, error: null, drawer: null, notice: null };
 
   // ---------- data: real ----------
   var sb = null;
@@ -66,7 +67,9 @@
     pendingHH: function () { return sb.rpc('admin_pending_happy_hours').then(unwrap); },
     reviewHH: function (id, approve, note) { return sb.rpc('admin_review_happy_hour', { p_business_id: id, p_approve: approve, p_note: note || null }).then(unwrap); },
     tabc: function (id) { return sb.from('businesses').select('tabc_permit,tabc_verified,tabc_check_status,tabc_check_note').eq('id', id).maybeSingle().then(unwrap); },
-    setTabc: function (id, v) { return sb.rpc('admin_set_tabc_verified', { p_business_id: id, p_verified: v }).then(unwrap); }
+    setTabc: function (id, v) { return sb.rpc('admin_set_tabc_verified', { p_business_id: id, p_verified: v }).then(unwrap); },
+    tabcQueue: function () { return sb.rpc('admin_tabc_queue').then(unwrap); },
+    rejectTabc: function (id, note) { return sb.rpc('admin_reject_tabc', { p_business_id: id, p_note: note }).then(unwrap); }
   };
   function unwrap(res) { if (res.error) throw res.error; return res.data; }
 
@@ -142,6 +145,8 @@
       reviewHH: function (id) { demoHH = demoHH.filter(function (h) { return h.business_id !== id; }); return p({}); },
       tabc: function () { return p({ tabc_permit: 'MB188256', tabc_verified: false, tabc_check_status: 'review', tabc_check_note: 'TABC: OLIVE GARDEN OF TEXAS #1044 (OLIVE GARDEN OF TEXAS LLC), 8833 BURNET RD, Austin 78757. Type MB, Active, expires 2027-07-31. Business gave: Corner Taqueria, 5 E 6th St 78701. Doesn\'t match: name and address.' }); },
       setTabc: function () { return p({}); },
+      tabcQueue: function () { return p([{ business_id: 'hh2', name: 'Corner Taqueria', street: '5 E 6th St', city: 'Austin', zip: '78701', plan: 'starter', permit: 'BG555555', check_status: 'review', check_note: 'TABC: SOMEONE ELSES BAR, 900 ELM ST. Doesn\'t match: name.', tries: 2, requested: true }]); },
+      rejectTabc: function () { return p({}); },
       list: function (f) { var r = demoFilter(f); return p({ total: r.length, rows: r.slice((f.page - 1) * f.size, f.page * f.size) }); },
       approve: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = true; b.waiting_hours = null; return p({}); },
       unverify: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = false; b.waiting_hours = 1; return p({}); },
@@ -217,12 +222,29 @@
       return '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:10px"><div style="flex:0 0 220px;font-weight:600">' + s[0] + '</div><div class="track" style="flex:1 1 220px;height:16px"><div class="fill" style="width:' + pct + '%"></div></div><div style="flex:0 0 130px"><b>' + num(s[1]) + '</b> <span class="sm2">' + pct + '%</span></div></div>';
     }).join('');
 
-    var body = '<section class="kpis">' + kpis + '</section>' + hhCard() +
+    var body = '<section class="kpis">' + kpis + '</section>' + permitCard() + hhCard() +
       '<section class="cols"><div class="card" style="flex:2 1 460px"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:20px">Waiting for approval</h2><a href="#/businesses?view=pending&sort=waiting" style="font-weight:600">Open queue</a></div><div class="sub" style="margin-bottom:6px">Oldest first. Goal: every business checked within ' + GOAL_HOURS + ' hours.</div>' + queue + '</div>' +
       '<div class="card" style="flex:1 1 320px"><h2 style="font-size:20px;margin-bottom:12px">By industry</h2>' + ind + '</div></section>' +
       '<section class="cols"><div class="card" style="flex:1 1 420px"><h2 style="font-size:20px">By city</h2><div class="sub" style="margin-bottom:8px">One row per market.</div><div class="tablewrap"><table class="t"><thead><tr><th>City</th><th class="n">Businesses</th><th class="n">Approved</th><th class="n">Paying</th><th class="n">Projected MRR</th></tr></thead><tbody>' + cities + '</tbody></table></div></div>' +
       '<div class="card" style="flex:2 1 460px"><h2 style="font-size:20px">From sign-up to paying</h2><div class="sub" style="margin-bottom:12px">Where businesses drop off.</div>' + funnel + '</div></section>' + waitlistCard();
     return shell('overview', body, { title: 'Overview', sub: 'Austin. Numbers update each time you open this page.' });
+  }
+
+  function permitWhy(x) {
+    if (x.requested) return 'The owner asked us to check it';
+    var tries = ' (' + x.tries + (x.tries === 1 ? ' try' : ' tries') + ')';
+    return { review: 'Name, address or type does not match', error: 'TABC could not be reached', not_found: 'Number not found' + tries, inactive: 'Not active' + tries }[x.check_status] || 'Not checked yet';
+  }
+  function permitCard() {
+    var q = state.permits; if (!q || !q.length) return '';
+    var items = q.map(function (x) {
+      return '<div style="border-top:1px solid #DCE2EC;padding:14px 0"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><div><b>' + esc(x.name) + '</b><div class="sm2">' + esc(x.street) + ', ' + esc(x.city || 'Austin') + ' ' + esc(x.zip) + ' &middot; ' + esc(x.plan) + ' plan</div></div>' +
+        '<div style="display:flex;gap:8px;align-items:flex-start"><button class="btn pri sm" data-tabc-ok="' + esc(x.business_id) + '">Confirm permit</button><button class="btn danger sm" data-tabc-no="' + esc(x.business_id) + '">Turn down&hellip;</button></div></div>' +
+        '<div style="font:700 18px monospace;margin:8px 0 4px">' + esc(x.permit) + '</div>' +
+        '<div class="sm2" style="font-weight:700' + (x.requested ? ';color:#C45F00' : '') + '">' + esc(permitWhy(x)) + '</div>' +
+        (x.check_note ? '<div class="sm2" style="margin-top:4px">' + esc(x.check_note) + '</div>' : '') + '</div>';
+    }).join('');
+    return '<section class="card" style="border:1.5px dashed #FF7A00"><h2 style="font-size:20px">Permits to check (' + q.length + ')</h2><div class="sub">Every TABC permit that is not confirmed. Owners who asked come first. Look it up on TABC before confirming.</div>' + items + '</section>';
   }
 
   function hhCard() {
@@ -352,6 +374,16 @@
       });
     }
     if (r.page === 'overview') {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-tabc-ok]'), function (b) {
+        b.onclick = function () { b.disabled = true; api.setTabc(b.getAttribute('data-tabc-ok'), true).then(function () { state.notice = 'Permit confirmed.'; return reload(); }).catch(function (e) { state.error = friendly(e); render(); }); };
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-tabc-no]'), function (b) {
+        b.onclick = function () {
+          var why = window.prompt('Why can this permit not be confirmed? The owner will read this.'); if (why == null) return; why = why.trim();
+          if (!why) { state.error = 'Add a short reason first.'; render(); return; }
+          b.disabled = true; api.rejectTabc(b.getAttribute('data-tabc-no'), why).then(function () { state.notice = 'The owner will see your reason.'; return reload(); }).catch(function (e) { state.error = friendly(e); render(); });
+        };
+      });
       Array.prototype.forEach.call(document.querySelectorAll('[data-hh-ok]'), function (b) {
         b.onclick = function () { b.disabled = true; api.reviewHH(b.getAttribute('data-hh-ok'), true).then(function () { state.notice = 'Happy hour approved. Customers can see it now.'; return reload(); }).catch(function (e) { state.error = friendly(e); render(); }); };
       });
@@ -409,6 +441,7 @@
     state.loading = true; state.error = null;
     var jobs = [api.overview().then(function (o) { state.overview = o; })];
     // The waitlist card is optional: if its database function isn't there yet, the page simply leaves the card out.
+    if (r.page === 'overview') jobs.push(api.tabcQueue().then(function (q) { state.permits = q; }).catch(function () { state.permits = null; }));
     if (r.page === 'overview') jobs.push(api.pendingHH().then(function (h) { state.hh = h; }).catch(function () { state.hh = null; }));
     if (r.page === 'overview') jobs.push(api.waitlist().then(function (w) { state.waitlist = w; }).catch(function () { state.waitlist = null; }));
     if (r.page === 'businesses') jobs.push(api.list(filtersFromQ(r.q)).then(function (l) { state.list = l; }));
