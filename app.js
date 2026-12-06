@@ -24,6 +24,7 @@
     if (t.indexOf('not_admin') >= 0) return 'This account is not an admin.';
     if (t.indexOf('evidence_required') >= 0 || t.indexOf('methods_required') >= 0) return 'Pick at least one thing you checked before approving.';
     if (t.indexOf('reason_required') >= 0) return 'Add a short reason first.';
+    if (t.indexOf('profile_incomplete') >= 0) return 'This business has not finished its profile yet (logo, phone number and website). It can be approved once that is done.';
     if (t.indexOf('not_found_or_verified') >= 0) return 'That business is already approved or no longer exists.';
     if (t.indexOf('invalid login') >= 0) return 'That email and password do not match.';
     if (t.indexOf('failed to fetch') >= 0 || t.indexOf('network') >= 0) return "Can't reach Zambux. Check your connection.";
@@ -90,7 +91,7 @@
         created_at: new Date(now - (pending ? hrs * 3600e3 : (30 + i * 5) * 86400e3)).toISOString(),
         owner_email: name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14) + '@example.com', deals_30d: deals, grabs_30d: grabs, redeemed_30d: red,
         last_deal_at: deals ? new Date(now - 86400e3 * (i % 20)).toISOString() : null, wants_plan: (i % 4 === 0 && plan === 'free') ? ['pro'] : [],
-        hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
+        profile_done: !(pending && i % 3 === 1), hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
       });
     }
     return rows;
@@ -274,7 +275,10 @@
   var HH = { waiting: ['Waiting for review', '#FFF1E0', '#7A3A00'], live: ['Live', '#DCFCE7', '#14532D'], paused: ['Paused', '#FDE8E8', '#8A1C1C'],
              sent_back: ['Sent back', '#FDE8E8', '#8A1C1C'], ended: ['Ended', '#E6EEF9', '#4A5A72'] };
   function hhPill(st) { var h = HH[st]; return h ? pill(h[0], h[1], h[2]) : '<span class="sm2">-</span>'; }
-  function statusPill(b) { return b.verified ? pill('Approved', '#DCFCE7', '#14532D') : pill('Pending', '#FFF1E0', '#7A3A00'); }
+  function statusPill(b) {
+    if (b.verified) return pill('Approved', '#DCFCE7', '#14532D');
+    return b.profile_done === false ? pill('Setting up', '#E6EEF9', '#4A5A72') : pill('Pending', '#FFF1E0', '#7A3A00');
+  }
 
   function permitFor(id) { return (state.permits || []).filter(function (x) { return x.business_id === id; })[0] || null; }
   function permitTag(id) {
@@ -344,7 +348,9 @@
   function drawer(b) {
     var pending = !b.verified;
     var actions = '';
-    if (pending) {
+    if (pending && b.profile_done === false) {
+      actions = '<div class="sm2" style="font-weight:700">The owner is still setting up: logo, phone number and website are required before you can approve. You will get an email when it is ready.</div>';
+    } else if (pending) {
       actions = '<div><div class="lbl">What you checked</div>' + METHODS.map(function (m) { return '<label class="check"><input type="checkbox" name="method" value="' + m[0] + '"> ' + m[1] + '</label>'; }).join('') + '</div>' +
         '<label class="field"><span class="lbl">Notes (saved to the audit log)</span><textarea id="d-notes" placeholder="What you verified"></textarea></label>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="d-approve">Approve</button><button class="btn danger" id="d-rejectgo">Reject&hellip;</button></div>' +
