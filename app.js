@@ -90,7 +90,7 @@
         created_at: new Date(now - (pending ? hrs * 3600e3 : (30 + i * 5) * 86400e3)).toISOString(),
         owner_email: name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14) + '@example.com', deals_30d: deals, grabs_30d: grabs, redeemed_30d: red,
         last_deal_at: deals ? new Date(now - 86400e3 * (i % 20)).toISOString() : null, wants_plan: (i % 4 === 0 && plan === 'free') ? ['pro'] : [],
-        mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
+        hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
       });
     }
     return rows;
@@ -271,6 +271,9 @@
   var VIEWS = [['all', 'All'], ['pending', 'Waiting for approval'], ['waiting_24h', 'Waiting over 24 hours'], ['wants_plan', 'Wants a paid plan'], ['dormant_30d', 'No zambux in 30 days']];
   function pill(text, bg, fg) { return '<span class="pill" style="background:' + bg + ';color:' + fg + '">' + esc(text) + '</span>'; }
   function planPill(p) { return p === 'pro' ? pill('Pro', '#0B2545', '#fff') : p === 'starter' ? pill('Starter', '#D6E6FB', '#0B2545') : pill('Free', '#E6EEF9', '#0B2545'); }
+  var HH = { waiting: ['Waiting for review', '#FFF1E0', '#7A3A00'], live: ['Live', '#DCFCE7', '#14532D'], paused: ['Paused', '#FDE8E8', '#8A1C1C'],
+             sent_back: ['Sent back', '#FDE8E8', '#8A1C1C'], ended: ['Ended', '#E6EEF9', '#4A5A72'] };
+  function hhPill(st) { var h = HH[st]; return h ? pill(h[0], h[1], h[2]) : '<span class="sm2">-</span>'; }
   function statusPill(b) { return b.verified ? pill('Approved', '#DCFCE7', '#14532D') : pill('Pending', '#FFF1E0', '#7A3A00'); }
 
   function permitFor(id) { return (state.permits || []).filter(function (x) { return x.business_id === id; })[0] || null; }
@@ -304,10 +307,10 @@
     if (!L) table = '<div class="empty">Loading…</div>';
     else if (!L.rows.length) table = '<div class="empty">No businesses match these filters.</div>';
     else {
-      table = '<div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th class="n">Zambux, 30d</th><th class="n">Show-up</th><th class="n">Projected MRR</th></tr></thead><tbody>' +
+      table = '<div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Happy hour</th><th class="n">Zambux, 30d</th><th class="n">Show-up</th><th class="n">Projected MRR</th></tr></thead><tbody>' +
         L.rows.map(function (b) {
           var open = state.drawer && state.drawer.id === b.id;
-          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.wants_plan && b.wants_plan.length ? ' <span class="sm2">wants ' + esc(b.wants_plan.join(', ')) + '</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + money(b.mrr_cents) + '</td></tr>';
+          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.wants_plan && b.wants_plan.length ? ' <span class="sm2">wants ' + esc(b.wants_plan.join(', ')) + '</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td>' + hhPill(b.hh_status) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + money(b.mrr_cents) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     var total = L ? L.total : 0, from = total ? (f.page - 1) * f.size + 1 : 0, to = Math.min(total, f.page * f.size), pages = Math.max(1, Math.ceil(total / f.size));
@@ -354,6 +357,7 @@
       '<div>' + statusPill(b) + ' ' + planPill(b.plan) + '</div>' +
       '<div><div class="kv" style="border-top:0"><span>Owner</span><span>' + esc(b.owner_email || '-') + '</span></div><div class="kv"><span>Industry</span><span>' + esc(vname(b.vertical)) + ' &middot; ' + esc((b.categories || []).join(', ')) + '</span></div><div class="kv"><span>Joined</span><span>' + dateText(b.created_at) + '</span></div>' +
       (pending ? '<div class="kv"><span>Waiting</span><span class="' + (b.waiting_hours >= GOAL_HOURS ? 'bad' : '') + '">' + esc(b.waiting_hours + ' of ' + GOAL_HOURS + ' hours') + '</span></div>' : '') +
+      '<div class="kv"><span>Happy hour</span><span>' + hhPill(b.hh_status) + '</span></div>' +
       '<div class="kv"><span>Wants a plan</span><span>' + esc(b.wants_plan && b.wants_plan.length ? b.wants_plan.join(', ') : 'No') + '</span></div>' +
       '<div class="kv"><span>Zambux, 30 days</span><span>' + num(b.deals_30d) + ' (last ' + esc(dateText(b.last_deal_at)) + ')</span></div>' +
       '<div class="kv"><span>Grabs / scanned, 30 days</span><span>' + num(b.grabs_30d) + ' / ' + num(b.redeemed_30d) + (b.show_up_pct != null ? ' (' + b.show_up_pct + '%)' : '') + '</span></div></div>' +
