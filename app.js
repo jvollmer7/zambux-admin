@@ -22,6 +22,8 @@
   function friendly(e) {
     var t = (e && (e.message || e.code) ? e.message || e.code : String(e)).toLowerCase();
     if (t.indexOf('not_admin') >= 0) return 'This account is not an admin.';
+    if (t.indexOf('admin_abuse_watch') >= 0) return 'The Watch list needs database script 059. Run it in Supabase, then open this page again.';
+    if (t.indexOf('not_found_or_closed') >= 0) return 'That report was already closed.';
     if (t.indexOf('admin_metrics') >= 0) return 'The Metrics page needs database script 057. Run it in Supabase, then open this page again.';
     if (t.indexOf('evidence_required') >= 0 || t.indexOf('methods_required') >= 0) return 'Pick at least one thing you checked before approving.';
     if (t.indexOf('reason_required') >= 0) return 'Add a short reason first.';
@@ -49,7 +51,7 @@
     error: 'TABC could not be reached for the automatic check. Look it up on tabc.texas.gov (Public Inquiry) and confirm by hand.'
   };
   var $app = document.getElementById('app');
-  var state = { user: null, overview: null, metrics: null, list: null, waitlist: null, hh: null, permits: null, loading: false, error: null, drawer: null, notice: null };
+  var state = { user: null, overview: null, metrics: null, watch: null, list: null, waitlist: null, hh: null, permits: null, loading: false, error: null, drawer: null, notice: null };
 
   // ---------- data: real ----------
   var sb = null;
@@ -72,7 +74,9 @@
     setTabc: function (id, v) { return sb.rpc('admin_set_tabc_verified', { p_business_id: id, p_verified: v }).then(unwrap); },
     tabcQueue: function () { return sb.rpc('admin_tabc_queue').then(unwrap); },
     rejectTabc: function (id, note) { return sb.rpc('admin_reject_tabc', { p_business_id: id, p_note: note }).then(unwrap); },
-    metrics: function (days) { return sb.rpc('admin_metrics', { p_days: days }).then(unwrap); }
+    metrics: function (days) { return sb.rpc('admin_metrics', { p_days: days }).then(unwrap); },
+    watch: function () { return sb.rpc('admin_abuse_watch').then(unwrap); },
+    resolveReport: function (id, status, note) { return sb.rpc('admin_resolve_report', { p_report_id: id, p_status: status, p_note: note || null }).then(unwrap); }
   };
   function unwrap(res) { if (res.error) throw res.error; return res.data; }
 
@@ -147,6 +151,25 @@
       top_businesses: demoRows.filter(function (b) { return b.verified && b.deals_30d; }).slice(0, 10).map(function (b, i) { return { id: b.id, name: b.name, plan: b.plan, deals: 14 - i, grabs: 120 - i * 9, redeemed: 96 - i * 8, value_cents: (96 - i * 8) * 1250 }; }),
       health: { emails_sent: 48, emails_failed: 1, emails_waiting: 0, emails_held: 0, email_enabled: true, email_test_mode: false, repeating_active: 22, repeating_errors: 2, open_reports: 2 } };
   }
+  var demoWatch = (function () {
+    var day = 86400e3, now = Date.now(), iso = function (d) { return new Date(now - d * day).toISOString(); };
+    return {
+      summary: { scored_customers: 412, low_customers: 3, average_pct: 81, open_reports: 2, flagged_businesses: 2 },
+      customers: [
+        { id: 'c1', email: 'grabber99@example.com', joined_at: iso(40), finished: 14, came: 2, missed: 12, pct: 14, last_grab_at: iso(1), places: 9, open_grabs: 3 },
+        { id: 'c2', email: 'sam.t@example.com', joined_at: iso(70), finished: 9, came: 3, missed: 6, pct: 33, last_grab_at: iso(4), places: 4, open_grabs: 0 },
+        { id: 'c3', email: 'jordan.l@example.com', joined_at: iso(25), finished: 6, came: 3, missed: 3, pct: 50, last_grab_at: iso(2), places: 3, open_grabs: 1 }
+      ],
+      businesses: [
+        { id: 'demo-4', name: 'Corner Taqueria', plan: 'starter', total: 3, open: 2, last_at: iso(1), reasons: { not_honored: 2, misleading: 1 } },
+        { id: 'demo-9', name: 'Hyde Park Bakery', plan: 'free', total: 2, open: 0, last_at: iso(20), reasons: { not_as_advertised: 2 } }
+      ],
+      open_reports: [
+        { id: 'r1', created_at: iso(1), reason: 'not_honored', note: 'They said the deal was over even though the app showed 40 minutes left.', business: 'Corner Taqueria', deal: '50% off any taco plate', reporter: 'casey@example.com' },
+        { id: 'r2', created_at: iso(3), reason: 'misleading', note: null, business: 'Corner Taqueria', deal: 'Free chips and queso', reporter: 'morgan@example.com' }
+      ]
+    };
+  })();
   function demoApi() {
     demoRows = buildDemo();
     var p = function (v) { return new Promise(function (r) { setTimeout(function () { r(v); }, 120); }); };
@@ -173,6 +196,8 @@
       tabcQueue: function () { return p([{ business_id: 'demo-4', name: 'Corner Taqueria', street: '5 E 6th St', city: 'Austin', zip: '78701', plan: 'starter', permit: 'BG555555', check_status: 'review', check_note: 'TABC: SOMEONE ELSES BAR, 900 ELM ST. Doesn\'t match: name.', tries: 2, requested: true }, { business_id: 'demo-60', name: demoRows[60].name, street: demoRows[60].street, city: 'Austin', zip: demoRows[60].zip, plan: demoRows[60].plan, permit: 'MB000000', check_status: 'not_found', check_note: null, tries: 1, requested: false }]); },
       rejectTabc: function () { return p({}); },
       metrics: function (days) { return p(demoMetrics(days)); },
+      watch: function () { return p(demoWatch); },
+      resolveReport: function (id) { demoWatch.open_reports = demoWatch.open_reports.filter(function (r) { return r.id !== id; }); demoWatch.summary.open_reports = demoWatch.open_reports.length; return p({}); },
       list: function (f) { var r = demoFilter(f); return p({ total: r.length, rows: r.slice((f.page - 1) * f.size, f.page * f.size) }); },
       approve: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = true; b.waiting_hours = null; return p({}); },
       unverify: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = false; b.waiting_hours = 1; return p({}); },
@@ -200,9 +225,10 @@
   // ---------- shell ----------
   function shell(active, body, extraHead) {
     var pend = state.overview ? state.overview.businesses.pending : '';
-    var nav = [['overview', 'Overview'], ['metrics', 'Metrics'], ['businesses', 'Businesses'], ['queue', 'Verification queue'], ['revenue', 'Revenue']].map(function (n) {
+    var nav = [['overview', 'Overview'], ['metrics', 'Metrics'], ['businesses', 'Businesses'], ['queue', 'Verification queue'], ['watch', 'Watch list'], ['revenue', 'Revenue']].map(function (n) {
       var href = n[0] === 'queue' ? '#/businesses?view=pending&sort=waiting' : '#/' + n[0];
-      var badge = n[0] === 'queue' && pend ? '<span class="badge">' + esc(pend) + '</span>' : (n[0] === 'businesses' && state.overview ? '<span style="color:#C9D6EA;font-weight:500">' + num(state.overview.businesses.total) + '</span>' : '');
+      var openReports = state.overview ? state.overview.open_reports : 0;
+      var badge = n[0] === 'queue' && pend ? '<span class="badge">' + esc(pend) + '</span>' : n[0] === 'watch' && openReports ? '<span class="badge">' + esc(openReports) + '</span>' : (n[0] === 'businesses' && state.overview ? '<span style="color:#C9D6EA;font-weight:500">' + num(state.overview.businesses.total) + '</span>' : '');
       return '<a href="' + href + '"' + (active === n[0] ? ' class="on"' : '') + '><span>' + n[1] + '</span>' + badge + '</a>';
     }).join('');
     return '<div class="shell"><aside class="side"><div class="brand">Zambux <span>Admin</span></div><nav class="nav" aria-label="Sections">' + nav + '</nav>' +
@@ -374,6 +400,42 @@
     return shell('metrics', body, head);
   }
 
+  // ---------- watch list ----------
+  var REASONS = { not_honored: 'Not honored', not_as_advertised: 'Not as advertised', misleading: 'Misleading', not_authorized: 'Not authorized', inappropriate: 'Inappropriate', other: 'Other' };
+  function reasonText(r) { return REASONS[r] || String(r || '').replace(/_/g, ' '); }
+  function watchPage() {
+    var w = state.watch, head = { title: 'Watch list', sub: 'Spot problems early. Nothing here happens automatically.' };
+    if (!w) return shell('watch', '<div class="card empty">Loading…</div>', head);
+    var s = w.summary;
+    var kpis = [
+      ['Open reports', num(s.open_reports), s.open_reports ? '<span class="bad">Needs a look</span>' : '<span class="sm2">None waiting</span>'],
+      ['Businesses with reports', num(s.flagged_businesses), '<span class="sm2">an open report, or 2+ in 90 days</span>'],
+      ['Low show-up customers', num(s.low_customers), '<span class="sm2">below 60% of their last 20 grabs</span>'],
+      ['Average show-up', s.average_pct == null ? '-' : s.average_pct + '%', '<span class="sm2">' + num(s.scored_customers) + ' customers with 5+ finished grabs</span>']
+    ].map(function (k) { return '<div class="card kpi"><div class="lbl">' + k[0] + '</div><div class="v">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>'; }).join('');
+
+    var reps = w.open_reports.length ? w.open_reports.map(function (r) {
+      return '<div style="border-top:1px solid #DCE2EC;padding:14px 0"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><div><b>' + esc(r.business) + '</b> &middot; ' + esc(r.deal) +
+        '<div class="sm2">' + esc(reasonText(r.reason)) + ' &middot; ' + esc(dateText(r.created_at)) + (r.reporter ? ' &middot; from ' + esc(r.reporter) : '') + '</div></div>' +
+        '<div style="display:flex;gap:8px;align-items:flex-start"><button class="btn pri sm" data-rep-ok="' + esc(r.id) + '">Resolved</button><button class="btn sm" data-rep-no="' + esc(r.id) + '">Dismiss</button></div></div>' +
+        (r.note ? '<div style="margin-top:8px;padding:10px 12px;background:#F4F7FB;border-radius:10px">' + esc(r.note) + '</div>' : '') + '</div>';
+    }).join('') : '<div class="sm2" style="padding:8px 0">No open reports.</div>';
+    var repCard = '<section class="card"' + (w.open_reports.length ? ' style="border:1.5px dashed #FF7A00"' : '') + '><h2 style="font-size:20px">Open reports (' + w.open_reports.length + ')</h2><div class="sub">What customers reported about a deal. Look into it, then mark it resolved or dismiss it.</div>' + reps + '</section>';
+
+    var biz = w.businesses.length ? w.businesses.map(function (b) {
+      var why = Object.keys(b.reasons || {}).map(function (k) { return esc(reasonText(k)) + ' &times;' + b.reasons[k]; }).join(', ');
+      return '<tr><td><a href="#/businesses?q=' + encodeURIComponent(b.name) + '" style="font-weight:700;text-decoration:none">' + esc(b.name) + '</a></td><td>' + planPill(b.plan) + '</td><td class="n"><b>' + num(b.total) + '</b></td><td class="n">' + (b.open ? '<span class="bad">' + num(b.open) + '</span>' : '0') + '</td><td>' + why + '</td><td>' + esc(dateText(b.last_at)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="6" class="sm2" style="padding:16px 10px">No business has an open report or 2+ reports in the last 90 days.</td></tr>';
+    var bizCard = '<section class="card"><h2 style="font-size:20px">Businesses with reports</h2><div class="sub" style="margin-bottom:8px">Last 90 days. Repeated reports of the same kind are the ones to act on.</div><div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th class="n">Reports</th><th class="n">Open</th><th>Reasons</th><th>Latest</th></tr></thead><tbody>' + biz + '</tbody></table></div></section>';
+
+    var cust = w.customers.length ? w.customers.map(function (c) {
+      return '<tr><td><b>' + esc(c.email || 'Deleted account') + '</b><div class="sm2">joined ' + esc(dateText(c.joined_at)) + '</div></td><td class="n"><span class="' + (c.pct < 40 ? 'bad' : '') + '">' + c.pct + '%</span></td><td class="n">' + num(c.came) + ' of ' + num(c.finished) + '</td><td class="n">' + num(c.missed) + '</td><td class="n">' + num(c.places) + '</td><td class="n">' + num(c.open_grabs) + '</td><td>' + esc(dateText(c.last_grab_at)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="7" class="sm2" style="padding:16px 10px">Nobody is below 60%.</td></tr>';
+    var custCard = '<section class="card"><h2 style="font-size:20px">Customers who often don\'t show up</h2><div class="sub" style="margin-bottom:8px">Below 60% of their last 20 finished grabs (5 or more). Grabs they let go don\'t count. Customers don\'t see this list.</div><div class="tablewrap"><table class="t"><thead><tr><th>Customer</th><th class="n">Show-up</th><th class="n">Came in</th><th class="n">Missed</th><th class="n">Places</th><th class="n">Open grabs</th><th>Last grab</th></tr></thead><tbody>' + cust + '</tbody></table></div></section>';
+
+    return shell('watch', '<section class="kpis">' + kpis + '</section>' + repCard + bizCard + custCard, head);
+  }
+
   function permitWhy(x) {
     if (x.requested) return 'The owner asked us to check it';
     var tries = ' (' + x.tries + (x.tries === 1 ? ' try' : ' tries') + ')';
@@ -519,7 +581,7 @@
   function render() {
     var r = parseHash(), html;
     if (!state.user) { renderLogin(); return; }
-    if (r.page === 'businesses') html = businessesPage(r.q); else if (r.page === 'revenue') html = revenuePage(); else if (r.page === 'metrics') html = metricsPage(r.q); else html = overviewPage();
+    if (r.page === 'businesses') html = businessesPage(r.q); else if (r.page === 'revenue') html = revenuePage(); else if (r.page === 'metrics') html = metricsPage(r.q); else if (r.page === 'watch') html = watchPage(); else html = overviewPage();
     var keep = document.activeElement && document.activeElement.id === 'f-q' ? document.activeElement.selectionStart : null;
     $app.innerHTML = html;
     if (keep != null) { var el = document.getElementById('f-q'); if (el) { el.focus(); el.setSelectionRange(keep, keep); } }
@@ -572,6 +634,17 @@
     }
     if (r.page === 'metrics') {
       Array.prototype.forEach.call(document.querySelectorAll('[data-days]'), function (b) { b.onclick = function () { go('metrics', { days: b.getAttribute('data-days') }); }; });
+    }
+    if (r.page === 'watch') {
+      var close = function (b, status) {
+        var id = b.getAttribute(status === 'resolved' ? 'data-rep-ok' : 'data-rep-no');
+        var note = window.prompt(status === 'resolved' ? 'What did you do about it? (optional, kept in the record)' : 'Why dismiss it? (optional, kept in the record)');
+        if (note == null) return;
+        b.disabled = true;
+        api.resolveReport(id, status, note.trim()).then(function () { state.notice = status === 'resolved' ? 'Report marked resolved.' : 'Report dismissed.'; return reload(); }).catch(function (e) { state.error = friendly(e); render(); });
+      };
+      Array.prototype.forEach.call(document.querySelectorAll('[data-rep-ok]'), function (b) { b.onclick = function () { close(b, 'resolved'); }; });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-rep-no]'), function (b) { b.onclick = function () { close(b, 'dismissed'); }; });
     }
     if (r.page === 'revenue') {
       var cv = $('conv'); if (cv) cv.oninput = function () { var p = Math.max(0, Math.min(100, parseFloat(cv.value) || 0)), extra = Math.round(state.overview.plan_interest.value_cents * p / 100); $('conv-out').textContent = money(extra); $('conv-total').textContent = money(state.overview.projected_mrr_cents + extra); };
@@ -633,6 +706,7 @@
     if (r.page === 'overview') jobs.push(api.waitlist().then(function (w) { state.waitlist = w; }).catch(function () { state.waitlist = null; }));
     if (r.page === 'businesses') jobs.push(api.list(filtersFromQ(r.q)).then(function (l) { state.list = l; }));
     if (r.page === 'metrics') jobs.push(api.metrics(daysFromQ(r.q)).then(function (m) { state.metrics = m; }));
+    if (r.page === 'watch') jobs.push(api.watch().then(function (w) { state.watch = w; }));
     return Promise.all(jobs).then(function () {
       if (r.page === 'businesses' && r.q.open && !state.drawer && state.list) state.drawer = state.list.rows.filter(function (b) { return b.id === r.q.open; })[0] || null;
     }).catch(function (e) { state.error = friendly(e); }).then(function () { state.loading = false; render(); });
