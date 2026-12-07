@@ -22,6 +22,7 @@
   function friendly(e) {
     var t = (e && (e.message || e.code) ? e.message || e.code : String(e)).toLowerCase();
     if (t.indexOf('not_admin') >= 0) return 'This account is not an admin.';
+    if (t.indexOf('admin_metrics') >= 0) return 'The Metrics page needs database script 057. Run it in Supabase, then open this page again.';
     if (t.indexOf('evidence_required') >= 0 || t.indexOf('methods_required') >= 0) return 'Pick at least one thing you checked before approving.';
     if (t.indexOf('reason_required') >= 0) return 'Add a short reason first.';
     if (t.indexOf('profile_incomplete') >= 0) return 'This business has not finished its profile yet (logo, phone number and website). It can be approved once that is done.';
@@ -48,7 +49,7 @@
     error: 'TABC could not be reached for the automatic check. Look it up on tabc.texas.gov (Public Inquiry) and confirm by hand.'
   };
   var $app = document.getElementById('app');
-  var state = { user: null, overview: null, list: null, waitlist: null, hh: null, permits: null, loading: false, error: null, drawer: null, notice: null };
+  var state = { user: null, overview: null, metrics: null, list: null, waitlist: null, hh: null, permits: null, loading: false, error: null, drawer: null, notice: null };
 
   // ---------- data: real ----------
   var sb = null;
@@ -70,7 +71,8 @@
     tabc: function (id) { return sb.rpc('admin_business_tabc', { p_business_id: id }).then(unwrap); },
     setTabc: function (id, v) { return sb.rpc('admin_set_tabc_verified', { p_business_id: id, p_verified: v }).then(unwrap); },
     tabcQueue: function () { return sb.rpc('admin_tabc_queue').then(unwrap); },
-    rejectTabc: function (id, note) { return sb.rpc('admin_reject_tabc', { p_business_id: id, p_note: note }).then(unwrap); }
+    rejectTabc: function (id, note) { return sb.rpc('admin_reject_tabc', { p_business_id: id, p_note: note }).then(unwrap); },
+    metrics: function (days) { return sb.rpc('admin_metrics', { p_days: days }).then(unwrap); }
   };
   function unwrap(res) { if (res.error) throw res.error; return res.data; }
 
@@ -123,6 +125,28 @@
     { business_id: 'hh1', name: 'La Cantina', street: '1204 S Congress Ave', zip: '78704', plan: 'pro', details: '$6 margaritas, $4 well drinks and $3 street tacos at the bar.', days: [1, 2, 3, 4, 5], start_time: '16:00', end_time: '19:00', starts_on: '2026-12-01', ends_on: '2026-12-30', tabc_permit: 'MB123456', tabc_verified: true, tabc_check_status: 'confirmed', tabc_check_note: 'TABC: LA CANTINA (LA CANTINA LLC), 1204 S CONGRESS AVE, Austin 78704. Type MB, Active.' },
     { business_id: 'hh2', name: 'Corner Taqueria', street: '5 E 6th St', zip: '78701', plan: 'starter', details: 'Half-price appetizers and $5 beer.', days: [2, 3], start_time: '15:00', end_time: '18:00', starts_on: '2026-12-01', ends_on: '2026-12-20', tabc_permit: 'BG555555', tabc_verified: false, tabc_check_status: 'review', tabc_check_note: 'TABC: SOMEONE ELSES BAR, 900 ELM ST. Doesn\'t match: name.' }
   ];
+  // Sample metrics: steady growth with a lunch and an after-work peak.
+  function demoMetrics(days) {
+    var weekly = days > 31, n = weekly ? Math.ceil(days / 7) + 1 : days, series = [], now = new Date();
+    for (var i = n - 1; i >= 0; i--) {
+      var d = new Date(now.getTime() - i * (weekly ? 7 : 1) * 86400e3), g = (n - i) / n, s = weekly ? 7 : 1, wk = weekly ? 1 : (d.getDay() === 0 || d.getDay() === 6 ? 1.4 : 1);
+      var grabs = Math.round((40 + 60 * g) * s * wk + (i % 3) * 4);
+      series.push({ day: d.toISOString().slice(0, 10), customers: Math.round((12 + 20 * g) * s + (i % 4)), businesses: Math.round((0.6 + g) * s * ((i % 3) ? 1 : 0.4)),
+                    deals: Math.round((9 + 9 * g) * s * wk), grabs: grabs, redeemed: Math.round(grabs * (0.74 + (i % 5) * 0.02)) });
+    }
+    var sum = function (k) { return series.reduce(function (a, r) { return a + r[k]; }, 0); };
+    var cur = { new_customers: sum('customers'), active_customers: Math.round(sum('grabs') * 0.42), new_businesses: sum('businesses'), active_businesses: 31, deals: sum('deals'),
+                grabs: sum('grabs'), redeemed: sum('redeemed'), settled: sum('grabs') - 12, settled_scanned: sum('redeemed'), value_cents: sum('redeemed') * 1180, new_follows: Math.round(sum('customers') * 0.8) };
+    var prev = {}; Object.keys(cur).forEach(function (k) { prev[k] = Math.round(cur[k] * (k === 'active_businesses' ? 0.9 : 0.78)); });
+    var hours = [], peak = [0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 5, 14, 22, 16, 7, 6, 11, 19, 24, 18, 10, 6, 3, 1];
+    peak.forEach(function (v, h) { hours.push({ hour: h, grabs: v * Math.round(days / 3), redeemed: Math.round(v * days / 3 * 0.78) }); });
+    return { days: days, bucket: weekly ? 'week' : 'day', now: cur, prev: prev,
+      totals: { customers: 1840, businesses: 137, approved: 118, follows: 2210, grabs: 9600, redeemed: 7420 },
+      engagement: { repeat_customers: Math.round(cur.active_customers * 0.38), redeeming_customers: cur.active_customers, deals_no_grabs: Math.round(cur.deals * 0.09), deals_ended: cur.deals - 6, repeating_posts: Math.round(cur.deals * 0.27) },
+      series: series, by_hour: hours, by_weekday: [9, 6, 7, 8, 11, 16, 14].map(function (v, w) { return { dow: w, grabs: v * days * 2 }; }),
+      top_businesses: demoRows.filter(function (b) { return b.verified && b.deals_30d; }).slice(0, 10).map(function (b, i) { return { id: b.id, name: b.name, plan: b.plan, deals: 14 - i, grabs: 120 - i * 9, redeemed: 96 - i * 8, value_cents: (96 - i * 8) * 1250 }; }),
+      health: { emails_sent: 48, emails_failed: 1, emails_waiting: 0, emails_held: 0, email_enabled: true, email_test_mode: false, repeating_active: 22, repeating_errors: 2, open_reports: 2 } };
+  }
   function demoApi() {
     demoRows = buildDemo();
     var p = function (v) { return new Promise(function (r) { setTimeout(function () { r(v); }, 120); }); };
@@ -148,6 +172,7 @@
       setTabc: function () { return p({}); },
       tabcQueue: function () { return p([{ business_id: 'demo-4', name: 'Corner Taqueria', street: '5 E 6th St', city: 'Austin', zip: '78701', plan: 'starter', permit: 'BG555555', check_status: 'review', check_note: 'TABC: SOMEONE ELSES BAR, 900 ELM ST. Doesn\'t match: name.', tries: 2, requested: true }, { business_id: 'demo-60', name: demoRows[60].name, street: demoRows[60].street, city: 'Austin', zip: demoRows[60].zip, plan: demoRows[60].plan, permit: 'MB000000', check_status: 'not_found', check_note: null, tries: 1, requested: false }]); },
       rejectTabc: function () { return p({}); },
+      metrics: function (days) { return p(demoMetrics(days)); },
       list: function (f) { var r = demoFilter(f); return p({ total: r.length, rows: r.slice((f.page - 1) * f.size, f.page * f.size) }); },
       approve: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = true; b.waiting_hours = null; return p({}); },
       unverify: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = false; b.waiting_hours = 1; return p({}); },
@@ -175,7 +200,7 @@
   // ---------- shell ----------
   function shell(active, body, extraHead) {
     var pend = state.overview ? state.overview.businesses.pending : '';
-    var nav = [['overview', 'Overview'], ['businesses', 'Businesses'], ['queue', 'Verification queue'], ['revenue', 'Revenue']].map(function (n) {
+    var nav = [['overview', 'Overview'], ['metrics', 'Metrics'], ['businesses', 'Businesses'], ['queue', 'Verification queue'], ['revenue', 'Revenue']].map(function (n) {
       var href = n[0] === 'queue' ? '#/businesses?view=pending&sort=waiting' : '#/' + n[0];
       var badge = n[0] === 'queue' && pend ? '<span class="badge">' + esc(pend) + '</span>' : (n[0] === 'businesses' && state.overview ? '<span style="color:#C9D6EA;font-weight:500">' + num(state.overview.businesses.total) + '</span>' : '');
       return '<a href="' + href + '"' + (active === n[0] ? ' class="on"' : '') + '><span>' + n[1] + '</span>' + badge + '</a>';
@@ -229,6 +254,124 @@
       '<section class="cols"><div class="card" style="flex:1 1 420px"><h2 style="font-size:20px">By city</h2><div class="sub" style="margin-bottom:8px">One row per market.</div><div class="tablewrap"><table class="t"><thead><tr><th>City</th><th class="n">Businesses</th><th class="n">Approved</th><th class="n">Paying</th><th class="n">Projected MRR</th></tr></thead><tbody>' + cities + '</tbody></table></div></div>' +
       '<div class="card" style="flex:2 1 460px"><h2 style="font-size:20px">From sign-up to paying</h2><div class="sub" style="margin-bottom:12px">Where businesses drop off.</div>' + funnel + '</div></section>' + waitlistCard();
     return shell('overview', body, { title: 'Overview', sub: 'Austin. Numbers update each time you open this page.' });
+  }
+
+  // ---------- metrics ----------
+  var PERIODS = [[7, '7 days'], [30, '30 days'], [90, '90 days']];
+  function daysFromQ(q) { var d = parseInt(q.days, 10); return d === 7 || d === 90 ? d : 30; }
+  function pct(a, b) { return b ? Math.round(100 * a / b) : null; }
+  // Change against the period before. Up is good for every number on this page.
+  function delta(cur, prev, days) {
+    var span = '<span class="sm2"> vs the ' + days + ' days before</span>';
+    if (!prev && !cur) return '<span class="sm2">No change</span>';
+    if (!prev) return '<span class="good">New</span>' + span;
+    var p = Math.round(100 * (cur - prev) / prev);
+    if (p === 0) return '<span class="sm2">Same as the ' + days + ' days before</span>';
+    return '<span class="' + (p > 0 ? 'good' : 'bad') + '">' + (p > 0 ? '&#9650; ' : '&#9660; ') + Math.abs(p) + '%</span>' + span;
+  }
+  function shortDay(iso, weekly) {
+    var d = new Date(iso + 'T12:00:00');
+    return (weekly ? 'Wk of ' : '') + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  function hourText(h) { return (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? 'a' : 'p'); }
+  // Simple bar chart in SVG. rows: [{label, values: [..]}]; keys: [{name, color}]. Grouped bars, hover shows numbers.
+  function bars(rows, keys, opts) {
+    opts = opts || {};
+    var W = 720, H = opts.height || 200, padL = 36, padB = 26, padT = 10, innerW = W - padL - 8, innerH = H - padB - padT;
+    var max = 1; rows.forEach(function (r) { r.values.forEach(function (v) { if (v > max) max = v; }); });
+    var nice = Math.pow(10, Math.floor(Math.log10(max))), top = Math.ceil(max / nice) * nice; if (top < 4) top = 4;
+    var slot = innerW / Math.max(rows.length, 1), gap = Math.min(6, slot * 0.25), bw = Math.max(1.5, (slot - gap) / keys.length);
+    var every = Math.max(1, Math.ceil(rows.length / (opts.maxLabels || 10))), out = [];
+    [0, 0.5, 1].forEach(function (f) {
+      var y = padT + innerH - f * innerH;
+      out.push('<line x1="' + padL + '" x2="' + (W - 8) + '" y1="' + y + '" y2="' + y + '" stroke="#E5E7EB"/>');
+      out.push('<text x="' + (padL - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" fill="#5A6B82">' + num(Math.round(top * f)) + '</text>');
+    });
+    rows.forEach(function (r, i) {
+      var x0 = padL + i * slot + gap / 2, tip = r.label + ': ' + keys.map(function (k, j) { return k.name + ' ' + num(r.values[j]); }).join(', ');
+      out.push('<g><title>' + esc(tip) + '</title>');
+      r.values.forEach(function (v, j) {
+        var h = Math.max(v ? 1.5 : 0, innerH * v / top);
+        out.push('<rect x="' + (x0 + j * bw).toFixed(1) + '" y="' + (padT + innerH - h).toFixed(1) + '" width="' + Math.max(1, bw - 1).toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="' + keys[j].color + '"/>');
+      });
+      out.push('<rect x="' + (padL + i * slot).toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + innerH + '" fill="transparent"/></g>');
+      if (i % every === 0) out.push('<text x="' + (padL + i * slot + slot / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#5A6B82">' + esc(r.short || r.label) + '</text>');
+    });
+    var legend = keys.length > 1 ? '<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:6px">' + keys.map(function (k) { return '<span class="sm2" style="display:inline-flex;align-items:center;gap:6px"><span style="width:12px;height:12px;border-radius:3px;background:' + k.color + '"></span>' + esc(k.name) + '</span>'; }).join('') + '</div>' : '';
+    return '<div class="tablewrap"><svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;min-width:420px;height:auto;display:block" role="img" aria-label="' + esc(opts.label || 'Chart') + '">' + out.join('') + '</svg></div>' + legend;
+  }
+  function metricsPage(q) {
+    var days = daysFromQ(q), m = state.metrics;
+    var tabs = '<div class="tabs" role="group" aria-label="Period">' + PERIODS.map(function (p) { return '<button class="tab' + (days === p[0] ? ' on' : '') + '" data-days="' + p[0] + '">Last ' + p[1] + '</button>'; }).join('') + '</div>';
+    var head = { title: 'Metrics', sub: 'How Zambux is doing over time. Austin time. Test accounts count until the pre-launch cleanup.' };
+    if (!m || m.days !== days) return shell('metrics', tabs + '<div class="card empty">Loading…</div>', head);
+    var c = m.now, p = m.prev, weekly = m.bucket === 'week';
+    var show = pct(c.settled_scanned, c.settled), showPrev = pct(p.settled_scanned, p.settled);
+    var showDelta = show == null || showPrev == null ? '<span class="sm2">' + num(c.settled_scanned) + ' of ' + num(c.settled) + ' finished grabs</span>'
+      : (show === showPrev ? '<span class="sm2">Same as the ' + days + ' days before</span>' : '<span class="' + (show > showPrev ? 'good' : 'bad') + '">' + (show > showPrev ? '&#9650; ' : '&#9660; ') + Math.abs(show - showPrev) + ' points</span><span class="sm2"> vs the ' + days + ' days before</span>');
+    var k = [
+      ['New customers', num(c.new_customers), delta(c.new_customers, p.new_customers, days)],
+      ['Customers who grabbed', num(c.active_customers), delta(c.active_customers, p.active_customers, days)],
+      ['Grabs', num(c.grabs), delta(c.grabs, p.grabs, days)],
+      ['Redeemed (scanned)', num(c.redeemed), delta(c.redeemed, p.redeemed, days)],
+      ['Show-up rate', show == null ? '-' : show + '%', showDelta],
+      ['Brought to businesses', '<span style="color:#15803D">' + money(Math.round(c.value_cents / 100) * 100) + '</span>', delta(c.value_cents, p.value_cents, days) + '<div class="sm2">at least, from the deal items alone</div>'],
+      ['Zambux posted', num(c.deals), delta(c.deals, p.deals, days)],
+      ['Businesses posting', num(c.active_businesses), delta(c.active_businesses, p.active_businesses, days)],
+      ['New businesses', num(c.new_businesses), delta(c.new_businesses, p.new_businesses, days)]
+    ].map(function (x) { return '<div class="card kpi"><div class="lbl">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="d">' + x[2] + '</div></div>'; }).join('');
+
+    var rows = function (pick) { return m.series.map(function (r) { return { label: shortDay(r.day, weekly), short: shortDay(r.day, false), values: pick(r) }; }); };
+    var per = weekly ? 'week' : 'day';
+    var chart = function (title, sub, body) { return '<div class="card" style="flex:1 1 440px"><h2 style="font-size:20px">' + title + '</h2><div class="sub" style="margin-bottom:10px">' + sub + '</div>' + body + '</div>'; };
+    var activity = chart('Grabs and redemptions', 'Per ' + per + '. The gap between the bars is people who grabbed and didn\'t come in.',
+      bars(rows(function (r) { return [r.grabs, r.redeemed]; }), [{ name: 'Grabs', color: '#9DB4D6' }, { name: 'Redeemed', color: '#0B2545' }], { label: 'Grabs and redemptions per ' + per }));
+    var signups = chart('New customers', 'Customer accounts created per ' + per + '.',
+      bars(rows(function (r) { return [r.customers]; }), [{ name: 'Customers', color: '#0B2545' }], { label: 'New customers per ' + per }));
+    var bizups = chart('New businesses', 'Business accounts created per ' + per + '.',
+      bars(rows(function (r) { return [r.businesses]; }), [{ name: 'Businesses', color: '#FF7A00' }], { label: 'New businesses per ' + per, height: 180 }));
+    var posted = chart('Zambux posted', 'Per ' + per + ', including repeating ones.',
+      bars(rows(function (r) { return [r.deals]; }), [{ name: 'Zambux', color: '#FF7A00' }], { label: 'Zambux posted per ' + per, height: 180 }));
+    var hrs = m.by_hour.filter(function (h) { return h.hour >= 6; });
+    var whenH = chart('When customers grab', 'By hour of day, last ' + days + ' days. Low hours are the slow times businesses want filled.',
+      bars(hrs.map(function (h) { return { label: hourText(h.hour) + 'm', short: hourText(h.hour), values: [h.grabs, h.redeemed] }; }), [{ name: 'Grabs', color: '#9DB4D6' }, { name: 'Redeemed', color: '#0B2545' }], { label: 'Grabs by hour', maxLabels: 18, height: 180 }));
+    var order = [1, 2, 3, 4, 5, 6, 0];
+    var whenD = chart('By day of the week', 'Grabs, last ' + days + ' days.',
+      bars(order.map(function (w) { var x = m.by_weekday.filter(function (d) { return d.dow === w; })[0] || { grabs: 0 }; return { label: DAY_SHORT[w], values: [x.grabs] }; }), [{ name: 'Grabs', color: '#0B2545' }], { label: 'Grabs by day of the week', height: 180 }));
+
+    var e = m.engagement, t = m.totals;
+    var kv = function (a, b) { return '<div class="kv"><span>' + a + '</span><b>' + b + '</b></div>'; };
+    var noGrab = pct(e.deals_no_grabs, e.deals_ended);
+    var engage = '<div class="card" style="flex:1 1 320px"><h2 style="font-size:20px;margin-bottom:8px">Engagement</h2>' +
+      kv('Customers who came back', num(e.repeat_customers) + ' <span class="sm2">of ' + num(e.redeeming_customers) + ' who redeemed' + (e.redeeming_customers ? ' (' + pct(e.repeat_customers, e.redeeming_customers) + '%)' : '') + '</span>') +
+      kv('Zambux with no grabs', num(e.deals_no_grabs) + ' <span class="sm2">of ' + num(e.deals_ended) + ' that ended' + (noGrab != null ? ' (' + noGrab + '%)' : '') + '</span>') +
+      kv('Posted by a repeating zambux', num(e.repeating_posts) + ' <span class="sm2">of ' + num(c.deals) + '</span>') +
+      kv('Grabs per zambux', c.deals ? (c.grabs / c.deals).toFixed(1) : '-') +
+      kv('New follows', num(c.new_follows) + ' <span class="sm2">' + num(t.follows) + ' in all</span>') +
+      '<div class="lbl" style="margin-top:14px">All time</div>' +
+      kv('Customers', num(t.customers)) + kv('Businesses', num(t.businesses) + ' <span class="sm2">' + num(t.approved) + ' approved</span>') +
+      kv('Grabs / redeemed', num(t.grabs) + ' / ' + num(t.redeemed)) + '</div>';
+
+    var h = m.health, mail = !h.email_enabled ? '<span class="bad">Off</span>' : h.email_test_mode ? '<span class="bad">Test mode</span>' : '<span class="good">Live</span>';
+    var warn = function (n) { return n ? '<span class="bad">' + num(n) + '</span>' : '0'; };
+    var health = '<div class="card" style="flex:1 1 320px"><h2 style="font-size:20px;margin-bottom:8px">Health</h2>' +
+      kv('Emails', mail) + kv('Sent, last ' + days + ' days', num(h.emails_sent)) + kv('Failed, last ' + days + ' days', warn(h.emails_failed)) +
+      kv('Waiting to send now', h.emails_waiting > 20 ? '<span class="bad">' + num(h.emails_waiting) + '</span>' : num(h.emails_waiting)) +
+      kv('Repeating zambux on', num(h.repeating_active)) + kv('Repeating zambux that couldn\'t post', warn(h.repeating_errors)) +
+      kv('Open customer reports', warn(h.open_reports)) + '</div>';
+
+    var top = m.top_businesses.length ? m.top_businesses.map(function (b, i) {
+      return '<tr><td class="sm2">' + (i + 1) + '</td><td><a href="#/businesses?q=' + encodeURIComponent(b.name) + '" style="font-weight:700;text-decoration:none">' + esc(b.name) + '</a></td><td>' + planPill(b.plan) + '</td><td class="n">' + num(b.deals) + '</td><td class="n">' + num(b.grabs) + '</td><td class="n"><b>' + num(b.redeemed) + '</b></td><td class="n">' + (b.grabs ? pct(b.redeemed, b.grabs) + '%' : '-') + '</td><td class="n" style="color:#15803D;font-weight:700">' + money(Math.round(b.value_cents / 100) * 100) + '</td></tr>';
+    }).join('') : '<tr><td colspan="8" class="sm2" style="padding:16px 10px">No activity in this period yet.</td></tr>';
+    var topCard = '<section class="card"><h2 style="font-size:20px">Top businesses</h2><div class="sub" style="margin-bottom:8px">Most redemptions in the last ' + days + ' days.</div><div class="tablewrap"><table class="t"><thead><tr><th>#</th><th>Business</th><th>Plan</th><th class="n">Zambux</th><th class="n">Grabs</th><th class="n">Redeemed</th><th class="n">Show-up</th><th class="n">Brought in</th></tr></thead><tbody>' + top + '</tbody></table></div></section>';
+
+    var body = tabs + '<section class="kpis">' + k + '</section>' +
+      '<section class="cols">' + activity + signups + '</section>' +
+      '<section class="cols">' + whenH + whenD + '</section>' +
+      '<section class="cols">' + bizups + posted + '</section>' + topCard +
+      '<section class="cols">' + engage + health + '</section>' +
+      '<div class="sm2">Updated ' + esc(new Date(m.generated_at || Date.now()).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '. Open the page again for fresh numbers.</div>';
+    return shell('metrics', body, head);
   }
 
   function permitWhy(x) {
@@ -376,7 +519,7 @@
   function render() {
     var r = parseHash(), html;
     if (!state.user) { renderLogin(); return; }
-    if (r.page === 'businesses') html = businessesPage(r.q); else if (r.page === 'revenue') html = revenuePage(); else html = overviewPage();
+    if (r.page === 'businesses') html = businessesPage(r.q); else if (r.page === 'revenue') html = revenuePage(); else if (r.page === 'metrics') html = metricsPage(r.q); else html = overviewPage();
     var keep = document.activeElement && document.activeElement.id === 'f-q' ? document.activeElement.selectionStart : null;
     $app.innerHTML = html;
     if (keep != null) { var el = document.getElementById('f-q'); if (el) { el.focus(); el.setSelectionRange(keep, keep); } }
@@ -426,6 +569,9 @@
           b.disabled = true; api.reviewHH(b.getAttribute('data-hh-no'), false, why).then(function () { state.notice = 'Happy hour sent back to the owner.'; return reload(); }).catch(function (e) { state.error = friendly(e); render(); });
         };
       });
+    }
+    if (r.page === 'metrics') {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-days]'), function (b) { b.onclick = function () { go('metrics', { days: b.getAttribute('data-days') }); }; });
     }
     if (r.page === 'revenue') {
       var cv = $('conv'); if (cv) cv.oninput = function () { var p = Math.max(0, Math.min(100, parseFloat(cv.value) || 0)), extra = Math.round(state.overview.plan_interest.value_cents * p / 100); $('conv-out').textContent = money(extra); $('conv-total').textContent = money(state.overview.projected_mrr_cents + extra); };
@@ -486,6 +632,7 @@
     if (r.page === 'overview') jobs.push(api.pendingHH().then(function (h) { state.hh = h; }).catch(function () { state.hh = null; }));
     if (r.page === 'overview') jobs.push(api.waitlist().then(function (w) { state.waitlist = w; }).catch(function () { state.waitlist = null; }));
     if (r.page === 'businesses') jobs.push(api.list(filtersFromQ(r.q)).then(function (l) { state.list = l; }));
+    if (r.page === 'metrics') jobs.push(api.metrics(daysFromQ(r.q)).then(function (m) { state.metrics = m; }));
     return Promise.all(jobs).then(function () {
       if (r.page === 'businesses' && r.q.open && !state.drawer && state.list) state.drawer = state.list.rows.filter(function (b) { return b.id === r.q.open; })[0] || null;
     }).catch(function (e) { state.error = friendly(e); }).then(function () { state.loading = false; render(); });
