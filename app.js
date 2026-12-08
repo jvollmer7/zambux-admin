@@ -99,9 +99,19 @@
         last_deal_at: deals ? new Date(now - 86400e3 * (i % 20)).toISOString() : null, wants_plan: (i % 4 === 0 && plan === 'free') ? ['pro'] : [],
         profile_done: !(pending && i % 3 === 1), hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
       });
+      var r = rows[rows.length - 1];
+      if (plan !== 'free' && i % 11 !== 0) {
+        var founding = i % 10 === 3, st = i % 17 === 0 ? 4 : i % 29 === 0 ? 3 : 1;
+        r.sub = { product_id: 'com.zambux.Zambux.' + plan + (founding ? '.founding' : '.monthly'), tier: plan, status: st, auto_renew: i % 9 !== 0,
+                  expires_at: new Date(now + 86400e3 * (3 + i % 27)).toISOString(), environment: 'Production', created_at: new Date(now - 86400e3 * (5 + i % 40)).toISOString() };
+        r.paid_cents = st === 3 ? 0 : SUB_PRICE[r.sub.product_id];
+        if (st === 3) { r.plan = 'free'; r.mrr_cents = 0; }
+      } else { r.sub = null; r.paid_cents = 0; }
+      r.comped = r.plan !== 'free' && !r.paid_cents;
     }
     return rows;
   }
+  var SUB_PRICE = { 'com.zambux.Zambux.starter.monthly': 4900, 'com.zambux.Zambux.starter.founding': 3900, 'com.zambux.Zambux.pro.monthly': 9900, 'com.zambux.Zambux.pro.founding': 7900 };
   function demoFilter(f) {
     var r = demoRows.filter(function (b) {
       if (f.status === 'approved' && !b.verified) return false;
@@ -112,6 +122,10 @@
       if (f.view === 'waiting_24h' && !(!b.verified && b.waiting_hours >= 24)) return false;
       if (f.view === 'wants_plan' && !b.wants_plan.length) return false;
       if (f.view === 'dormant_30d' && !(b.verified && b.deals_30d === 0)) return false;
+      if (f.view === 'paying' && !b.paid_cents) return false;
+      if (f.view === 'payment_problem' && !(b.sub && (b.sub.status === 3 || b.sub.status === 4))) return false;
+      if (f.view === 'ending' && !(b.sub && (b.sub.status === 1 || b.sub.status === 4) && b.sub.auto_renew === false)) return false;
+      if (f.view === 'comped' && !b.comped) return false;
       if (f.q) { var q = f.q.toLowerCase(); if (!(b.name.toLowerCase().indexOf(q) >= 0 || b.owner_email.indexOf(q) >= 0 || b.street.toLowerCase().indexOf(q) >= 0 || b.zip.indexOf(q) === 0)) return false; }
       return true;
     });
@@ -120,7 +134,7 @@
       if (f.sort === 'oldest') return new Date(a.created_at) - new Date(b.created_at);
       if (f.sort === 'waiting') return (b.verified ? 0 : 1) - (a.verified ? 0 : 1) || new Date(a.created_at) - new Date(b.created_at);
       if (f.sort === 'active') return b.deals_30d - a.deals_30d;
-      if (f.sort === 'revenue') return b.mrr_cents - a.mrr_cents;
+      if (f.sort === 'revenue') return b.paid_cents - a.paid_cents;
       return new Date(b.created_at) - new Date(a.created_at);
     });
     return r;
@@ -179,14 +193,25 @@
         var mrr = by('starter') * 4900 + by('pro') * 9900, ind = {};
         all.forEach(function (b) { ind[b.vertical] = ind[b.vertical] || { vertical: b.vertical, businesses: 0, mrr_cents: 0 }; ind[b.vertical].businesses++; ind[b.vertical].mrr_cents += b.mrr_cents; });
         var interest = all.filter(function (b) { return b.wants_plan.length; });
+        var paid = all.filter(function (b) { return b.paid_cents; }), live = all.filter(function (b) { return b.sub && b.sub.status !== 2 && b.sub.status !== 5; });
+        var payingIn = function (t) { return paid.filter(function (b) { return b.sub.tier === t; }).length; }, sum = function (list) { return list.reduce(function (a, b) { return a + b.paid_cents; }, 0); };
+        mrr = sum(paid); Object.keys(ind).forEach(function (k) { ind[k].mrr_cents = sum(paid.filter(function (b) { return b.vertical === k; })); });
+        var recent = live.slice(0, 9).map(function (b) { return Object.assign({ business_id: b.id, name: b.name, cents: SUB_PRICE[b.sub.product_id], updated_at: b.sub.created_at }, b.sub); });
+        recent.splice(2, 0, { business_id: 'demo-x', name: 'Allandale Books 3', product_id: 'com.zambux.Zambux.starter.monthly', tier: 'starter', status: 2, auto_renew: false, expires_at: new Date(Date.now() - 86400e3 * 2).toISOString(), environment: 'Production', cents: 4900, updated_at: new Date(Date.now() - 86400e3 * 2).toISOString() });
+        recent.push({ business_id: 'demo-t', name: 'My test business', product_id: 'com.zambux.Zambux.pro.monthly', tier: 'pro', status: 1, auto_renew: true, expires_at: new Date(Date.now() + 3600e3).toISOString(), environment: 'Sandbox', cents: 9900, updated_at: new Date().toISOString() });
+        recent.sort(function (a, b) { return new Date(b.updated_at) - new Date(a.updated_at); });
         return p({
+          subscriptions: { paying: paid.length, starter: payingIn('starter'), pro: payingIn('pro'), founding: paid.filter(function (b) { return /founding$/.test(b.sub.product_id); }).length, mrr_cents: mrr,
+            ending: live.filter(function (b) { return b.sub.auto_renew === false && b.sub.status !== 3; }).length, payment_problem: live.filter(function (b) { return b.sub.status === 3 || b.sub.status === 4; }).length,
+            ended_30d: 1, comped: all.filter(function (b) { return b.comped; }).length, test: 1,
+            by_product: paid.reduce(function (a, b) { a[b.sub.product_id] = (a[b.sub.product_id] || 0) + 1; return a; }, {}), recent: recent },
           businesses: { total: all.length, approved: all.length - pend.length, pending: pend.length }, by_plan: { free: by('free'), starter: by('starter'), pro: by('pro') },
           projected_mrr_cents: mrr, prices: { starter: 4900, pro: 9900 }, plan_interest: { businesses: interest.length, starter: 0, pro: interest.length, value_cents: interest.length * 9900 },
           activity_30d: { deals: 412, grabs: 2210, redeemed: 1790, settled: 2204 }, open_reports: 2,
           queue: pend.sort(function (a, b) { return b.waiting_hours - a.waiting_hours; }).slice(0, 8).map(function (b) { return { id: b.id, name: b.name, vertical: b.vertical, zip: b.zip, owner_email: b.owner_email, waiting_hours: b.waiting_hours }; }),
           by_industry: Object.keys(ind).map(function (k) { return ind[k]; }).sort(function (a, b) { return b.businesses - a.businesses; }),
-          by_city: [{ city: 'Austin', businesses: all.length, approved: all.length - pend.length, paying: by('starter') + by('pro'), mrr_cents: mrr }],
-          funnel: { created: all.length, verified: all.length - pend.length, posted: Math.round(all.length * 0.72), redeemed: Math.round(all.length * 0.6), paying: by('starter') + by('pro') }
+          by_city: [{ city: 'Austin', businesses: all.length, approved: all.length - pend.length, paying: paid.length, mrr_cents: mrr }],
+          funnel: { created: all.length, verified: all.length - pend.length, posted: Math.round(all.length * 0.72), redeemed: Math.round(all.length * 0.6), paying: paid.length }
         });
       },
       pendingHH: function () { return p(demoHH.slice()); },
@@ -202,7 +227,7 @@
       approve: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = true; b.waiting_hours = null; return p({}); },
       unverify: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = false; b.waiting_hours = 1; return p({}); },
       reject: function (id) { demoRows = demoRows.filter(function (x) { return x.id !== id; }); return p({}); },
-      setTier: function (id, tier) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.plan = tier; b.mrr_cents = tier === 'pro' ? 9900 : tier === 'starter' ? 4900 : 0; return p({}); },
+      setTier: function (id, tier) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.plan = tier; b.mrr_cents = tier === 'pro' ? 9900 : tier === 'starter' ? 4900 : 0; b.comped = tier !== 'free' && !b.paid_cents; return p({}); },
       waitlist: function () { return p({ total: 14, by_city: [{ city: 'Dallas', total: 7, businesses: 5, customers: 2, latest: new Date().toISOString() }, { city: 'Houston', total: 4, businesses: 3, customers: 1, latest: new Date().toISOString() }, { city: 'San Antonio', total: 3, businesses: 2, customers: 1, latest: new Date().toISOString() }], recent: [] }); }
     };
   }
@@ -245,11 +270,11 @@
     if (!o) return shell('overview', '<div class="card empty">Loading…</div>', { title: 'Overview', sub: '' });
     var settled = o.activity_30d.settled, rate = settled ? Math.round(100 * o.activity_30d.redeemed / settled) : null;
     var oldest = o.queue.length ? o.queue[0].waiting_hours : 0, late = o.queue.filter(function (q) { return q.waiting_hours >= GOAL_HOURS; }).length;
-    var paying = o.by_plan.starter + o.by_plan.pro;
+    var s = subs(o), watch = s.ending + s.payment_problem;
     var kpis = [
-      ['Projected monthly revenue', money(o.projected_mrr_cents), '<span class="sm2">if plans were billed today. Nothing is billed yet.</span>'],
-      ['Paying businesses', num(paying), '<span class="sm2">' + num(o.by_plan.starter) + ' Starter, ' + num(o.by_plan.pro) + ' Pro</span>'],
-      ['Plan interest', num(o.plan_interest.businesses), '<span class="sm2">businesses asked for a paid plan, worth ' + money(o.plan_interest.value_cents) + ' a month</span>'],
+      ['Monthly revenue', money(s.mrr_cents), '<span class="sm2">from App Store subscriptions, before Apple\'s share</span>'],
+      ['Paying businesses', num(s.paying), '<span class="sm2">' + num(s.starter) + ' Starter, ' + num(s.pro) + ' Pro' + (s.comped ? ', plus ' + num(s.comped) + ' on a paid plan without paying' : '') + '</span>'],
+      ['Subscriptions to watch', num(watch), watch ? '<a href="#/revenue" class="sm2">' + num(s.ending) + ' cancelling, ' + num(s.payment_problem) + ' with a payment problem</a>' : '<span class="sm2">Nobody cancelling and no failed payments</span>'],
       ['Show-up, last 30 days', rate == null ? '-' : rate + '%', '<span class="sm2">' + num(o.activity_30d.redeemed) + ' of ' + num(settled) + ' finished grabs were scanned</span>'],
       ['Needs attention', num(o.businesses.pending + o.open_reports), (late ? '<span class="bad">' + late + ' past ' + GOAL_HOURS + ' hours</span> ' : '') + '<span class="sm2">' + num(o.businesses.pending) + ' to verify, ' + num(o.open_reports) + ' reports</span>']
     ].map(function (k) { return '<div class="card kpi"><div class="lbl">' + k[0] + '</div><div class="v">' + k[1] + '</div><div class="d">' + k[2] + '</div></div>'; }).join('');
@@ -277,7 +302,7 @@
     var body = '<section class="kpis">' + kpis + '</section>' + permitCard() + hhCard() +
       '<section class="cols"><div class="card" style="flex:2 1 460px"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:20px">Waiting for approval</h2><a href="#/businesses?view=pending&sort=waiting" style="font-weight:600">Open queue</a></div><div class="sub" style="margin-bottom:6px">Oldest first. Goal: every business checked within ' + GOAL_HOURS + ' hours.</div>' + queue + '</div>' +
       '<div class="card" style="flex:1 1 320px"><h2 style="font-size:20px;margin-bottom:12px">By industry</h2>' + ind + '</div></section>' +
-      '<section class="cols"><div class="card" style="flex:1 1 420px"><h2 style="font-size:20px">By city</h2><div class="sub" style="margin-bottom:8px">One row per market.</div><div class="tablewrap"><table class="t"><thead><tr><th>City</th><th class="n">Businesses</th><th class="n">Approved</th><th class="n">Paying</th><th class="n">Projected MRR</th></tr></thead><tbody>' + cities + '</tbody></table></div></div>' +
+      '<section class="cols"><div class="card" style="flex:1 1 420px"><h2 style="font-size:20px">By city</h2><div class="sub" style="margin-bottom:8px">One row per market.</div><div class="tablewrap"><table class="t"><thead><tr><th>City</th><th class="n">Businesses</th><th class="n">Approved</th><th class="n">Paying</th><th class="n">Monthly revenue</th></tr></thead><tbody>' + cities + '</tbody></table></div></div>' +
       '<div class="card" style="flex:2 1 460px"><h2 style="font-size:20px">From sign-up to paying</h2><div class="sub" style="margin-bottom:12px">Where businesses drop off.</div>' + funnel + '</div></section>' + waitlistCard();
     return shell('overview', body, { title: 'Overview', sub: 'Austin. Numbers update each time you open this page.' });
   }
@@ -474,7 +499,22 @@
     return '<section class="card"><h2 style="font-size:20px">Waiting for their city</h2><div class="sub" style="margin-bottom:8px">People outside Austin who left an email. ' + num(w.total) + ' in all. Where the most are waiting is the next city to open.</div><div class="tablewrap"><table class="t"><thead><tr><th>City</th><th class="n">Businesses</th><th class="n">Customers</th><th class="n">Total</th><th>Latest</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
 
-  var VIEWS = [['all', 'All'], ['pending', 'Waiting for approval'], ['waiting_24h', 'Waiting over 24 hours'], ['wants_plan', 'Wants a paid plan'], ['dormant_30d', 'No zambux in 30 days']];
+  var VIEWS = [['all', 'All'], ['pending', 'Waiting for approval'], ['waiting_24h', 'Waiting over 24 hours'], ['dormant_30d', 'No zambux in 30 days'],
+               ['paying', 'Paying'], ['ending', 'Cancelling'], ['payment_problem', 'Payment problem'], ['comped', 'Paid plan, not paying']];
+  // Subscriptions (App Store). Before migration 062 the server sends none: treat that as "nothing yet".
+  function subs(o) { return o.subscriptions || { paying: 0, starter: 0, pro: 0, founding: 0, mrr_cents: 0, ending: 0, payment_problem: 0, ended_30d: 0, comped: 0, test: 0, by_product: {}, recent: [] }; }
+  var SUB_STATUS = { 1: ['Active', '#DCFCE7', '#14532D'], 2: ['Ended', '#E6EEF9', '#4A5A72'], 3: ['Payment failed', '#FDE8E8', '#8A1C1C'], 4: ['Grace period', '#FFF1E0', '#7A3A00'], 5: ['Refunded', '#FDE8E8', '#8A1C1C'] };
+  function productName(id) { var m = /\.(starter|pro)\.(monthly|founding)$/.exec(id || ''); return m ? (m[1] === 'pro' ? 'Pro' : 'Starter') + (m[2] === 'founding' ? ' (founding)' : '') : (id || '-'); }
+  function subPill(s) {
+    if (!s) return '';
+    var live = s.status === 1 || s.status === 4, st = live && s.auto_renew === false ? ['Cancelling', '#FFF1E0', '#7A3A00'] : (SUB_STATUS[s.status] || ['Unknown', '#E6EEF9', '#4A5A72']);
+    return pill(st[0], st[1], st[2]) + (s.environment && s.environment !== 'Production' ? ' ' + pill('Test', '#E6EEF9', '#4A5A72') : '');
+  }
+  function subWhen(s) {
+    if (!s || !s.expires_at) return '';
+    var live = s.status === 1 || s.status === 4 || s.status === 3;
+    return (live ? (s.auto_renew === false ? 'Ends ' : s.status === 3 ? 'Was due ' : 'Renews ') : 'Ended ') + dateText(s.expires_at);
+  }
   function pill(text, bg, fg) { return '<span class="pill" style="background:' + bg + ';color:' + fg + '">' + esc(text) + '</span>'; }
   function planPill(p) { return p === 'pro' ? pill('Pro', '#0B2545', '#fff') : p === 'starter' ? pill('Starter', '#D6E6FB', '#0B2545') : pill('Free', '#E6EEF9', '#0B2545'); }
   var HH = { waiting: ['Waiting for review', '#FFF1E0', '#7A3A00'], live: ['Live', '#DCFCE7', '#14532D'], paused: ['Paused', '#FDE8E8', '#8A1C1C'],
@@ -509,17 +549,17 @@
       '<label><span class="lbl" style="display:block;margin-bottom:4px">Status</span>' + sel('f-status', f.status, [['all', 'All'], ['approved', 'Approved'], ['pending', 'Pending']]) + '</label>' +
       '<label><span class="lbl" style="display:block;margin-bottom:4px">Plan</span>' + sel('f-plan', f.plan, [['all', 'All'], ['free', 'Free'], ['starter', 'Starter'], ['pro', 'Pro']]) + '</label>' +
       '<label><span class="lbl" style="display:block;margin-bottom:4px">Industry</span>' + sel('f-vertical', f.vertical, [['all', 'All']].concat(verts.map(function (v) { return [v, vname(v)]; }))) + '</label>' +
-      '<label><span class="lbl" style="display:block;margin-bottom:4px">Sort</span>' + sel('f-sort', f.sort, [['newest', 'Newest'], ['oldest', 'Oldest'], ['waiting', 'Waiting longest'], ['name', 'Name'], ['active', 'Most active'], ['revenue', 'Projected revenue']]) + '</label>' +
+      '<label><span class="lbl" style="display:block;margin-bottom:4px">Sort</span>' + sel('f-sort', f.sort, [['newest', 'Newest'], ['oldest', 'Oldest'], ['waiting', 'Waiting longest'], ['name', 'Name'], ['active', 'Most active'], ['revenue', 'Pays the most']]) + '</label>' +
       '<button class="btn sm" id="f-clear" style="align-self:flex-end">Clear filters</button></div></section>';
 
     var table;
     if (!L) table = '<div class="empty">Loading…</div>';
     else if (!L.rows.length) table = '<div class="empty">No businesses match these filters.</div>';
     else {
-      table = '<div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Happy hour</th><th class="n">Zambux, 30d</th><th class="n">Show-up</th><th class="n">Projected MRR</th></tr></thead><tbody>' +
+      table = '<div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Happy hour</th><th class="n">Zambux, 30d</th><th class="n">Show-up</th><th class="n">Pays a month</th></tr></thead><tbody>' +
         L.rows.map(function (b) {
           var open = state.drawer && state.drawer.id === b.id;
-          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.wants_plan && b.wants_plan.length ? ' <span class="sm2">wants ' + esc(b.wants_plan.join(', ')) + '</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td>' + hhPill(b.hh_status) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + money(b.mrr_cents) + '</td></tr>';
+          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.comped ? ' <span class="sm2">not paying</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td>' + hhPill(b.hh_status) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + (b.paid_cents ? '<b>' + money(b.paid_cents) + '</b>' : '<span class="sm2">-</span>') + (b.sub ? '<div style="margin-top:4px">' + subPill(b.sub) + '</div>' : '') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     var total = L ? L.total : 0, from = total ? (f.page - 1) * f.size + 1 : 0, to = Math.min(total, f.page * f.size), pages = Math.max(1, Math.ceil(total / f.size));
@@ -531,22 +571,30 @@
   function revenuePage() {
     var o = state.overview;
     if (!o) return shell('revenue', '<div class="card empty">Loading…</div>', { title: 'Revenue', sub: '' });
-    var s = o.by_plan.starter, p = o.by_plan.pro, ps = o.prices.starter || 0, pp = o.prices.pro || 0;
-    var interestStarter = o.plan_interest.starter, interestPro = o.plan_interest.pro;
-    var body = '<section class="kpis"><div class="card kpi"><div class="lbl">Billed this month</div><div class="v">$0</div><div class="d">Paid plans are not for sale yet</div></div>' +
-      '<div class="card kpi"><div class="lbl">Projected monthly revenue</div><div class="v">' + money(o.projected_mrr_cents) + '</div><div class="d">Each business on a paid plan times that plan\'s planned price</div></div>' +
-      '<div class="card kpi"><div class="lbl">Yearly run rate</div><div class="v">' + money(o.projected_mrr_cents * 12) + '</div><div class="d">Projected monthly revenue times 12</div></div>' +
-      '<div class="card kpi"><div class="lbl">Plan interest</div><div class="v">' + money(o.plan_interest.value_cents) + '</div><div class="d">a month if every business that asked for a plan subscribed</div></div></section>' +
-      '<section class="cols"><div class="card" style="flex:2 1 460px"><h2 style="font-size:20px">By plan</h2><div class="sub" style="margin-bottom:8px">Planned prices come from the plan_prices table.</div><div class="tablewrap"><table class="t"><thead><tr><th>Plan</th><th class="n">Price a month</th><th class="n">Businesses</th><th class="n">Projected</th><th class="n">Asked for it</th></tr></thead><tbody>' +
-      '<tr><td><b>Free</b></td><td class="n">$0</td><td class="n">' + num(o.by_plan.free) + '</td><td class="n">$0</td><td class="n">-</td></tr>' +
-      '<tr><td><b>Starter</b></td><td class="n">' + money(ps) + '</td><td class="n">' + num(s) + '</td><td class="n">' + money(s * ps) + '</td><td class="n">' + num(interestStarter) + '</td></tr>' +
-      '<tr><td><b>Pro</b></td><td class="n">' + money(pp) + '</td><td class="n">' + num(p) + '</td><td class="n">' + money(p * pp) + '</td><td class="n">' + num(interestPro) + '</td></tr></tbody></table></div></div>' +
-      '<div class="card" style="flex:1 1 340px"><h2 style="font-size:20px">What if some of them subscribe?</h2><div class="sub" style="margin-bottom:10px">Move the box to try a share of the businesses that asked for a plan.</div>' +
-      '<label class="field"><span class="lbl">Share that subscribe</span><input id="conv" type="text" value="30" inputmode="numeric" style="max-width:120px"> <span class="sm2">percent</span></label>' +
-      '<div style="margin-top:12px" class="kv"><span>Extra monthly revenue</span><b id="conv-out">' + money(Math.round(o.plan_interest.value_cents * 0.3)) + '</b></div>' +
-      '<div class="kv"><span>Total with them</span><b id="conv-total">' + money(o.projected_mrr_cents + Math.round(o.plan_interest.value_cents * 0.3)) + '</b></div></div></section>' +
-      '<div class="card sm2">This page projects. It does not show money collected. Real revenue, cancellations and scenarios arrive once plans are for sale and subscriptions are recorded.</div>';
-    return shell('revenue', body, { title: 'Revenue', sub: 'What the paid plans would bring in, based on today\'s businesses.' });
+    var s = subs(o), bp = s.by_product || {}, net = Math.round(s.mrr_cents * 0.85);
+    var kpi = function (l, v, d) { return '<div class="card kpi"><div class="lbl">' + l + '</div><div class="v">' + v + '</div><div class="d">' + d + '</div></div>'; };
+    var kpis = kpi('Monthly revenue', money(s.mrr_cents), num(s.paying) + ' paying ' + (s.paying === 1 ? 'business' : 'businesses') + ', at the App Store price') +
+      kpi('After Apple\'s share', money(net), 'About 85% (Small Business Program, 15% to Apple)') +
+      kpi('Yearly run rate', money(s.mrr_cents * 12), 'Monthly revenue times 12') +
+      kpi('Cancelling', num(s.ending), 'Still paying until their end date, then back to Free');
+    var PRODUCTS = [['com.zambux.Zambux.starter.monthly', 'Starter', 4900], ['com.zambux.Zambux.starter.founding', 'Starter, founding', 3900], ['com.zambux.Zambux.pro.monthly', 'Pro', 9900], ['com.zambux.Zambux.pro.founding', 'Pro, founding', 7900]];
+    var prodRows = PRODUCTS.map(function (x) { var n = bp[x[0]] || 0; return '<tr><td><b>' + x[1] + '</b></td><td class="n">' + money(x[2]) + '</td><td class="n">' + num(n) + '</td><td class="n">' + money(n * x[2]) + '</td></tr>'; }).join('') +
+      '<tr><td><b>Total</b></td><td></td><td class="n"><b>' + num(s.paying) + '</b></td><td class="n"><b>' + money(s.mrr_cents) + '</b></td></tr>';
+    var watch = [['Cancelling', s.ending, 'They turned off renewal. Their plan ends on the end date.', 'ending'],
+                 ['Payment problem', s.payment_problem, 'Apple couldn\'t charge them and is retrying. In the grace period they keep their plan.', 'payment_problem'],
+                 ['Ended in the last 30 days', s.ended_30d, 'Cancelled, expired or refunded.', ''],
+                 ['Paid plan, not paying', s.comped, 'Given by an admin, or a test purchase.', 'comped'],
+                 ['Test purchases', s.test, 'TestFlight (Sandbox). Never counted as revenue.', '']]
+      .map(function (w) { return '<div class="kv"><span><b>' + w[0] + '</b><div class="sm2">' + w[2] + '</div></span><span>' + (w[3] && w[1] ? '<a href="#/businesses?view=' + w[3] + '" style="font-weight:700">' + num(w[1]) + '</a>' : '<b>' + num(w[1]) + '</b>') + '</span></div>'; }).join('');
+    var recent = s.recent.length ? s.recent.map(function (x) {
+      return '<tr><td><a href="#/businesses?q=' + encodeURIComponent(x.name) + '" style="font-weight:700;text-decoration:none">' + esc(x.name) + '</a></td><td>' + esc(productName(x.product_id)) + '</td><td>' + subPill(x) + '</td><td>' + esc(subWhen(x)) + '</td><td class="n">' + money(x.cents) + '</td><td>' + esc(dateText(x.updated_at)) + '</td></tr>';
+    }).join('') : '<tr><td colspan="6" class="sm2" style="padding:16px 10px">No subscriptions yet. They show up here as soon as someone subscribes in the app.</td></tr>';
+    var body = '<section class="kpis">' + kpis + '</section>' +
+      '<section class="cols"><div class="card" style="flex:2 1 460px"><h2 style="font-size:20px">By plan</h2><div class="sub" style="margin-bottom:8px">Paying subscriptions only. Founding members pay their locked price.</div><div class="tablewrap"><table class="t"><thead><tr><th>Plan</th><th class="n">Price a month</th><th class="n">Paying</th><th class="n">A month</th></tr></thead><tbody>' + prodRows + '</tbody></table></div></div>' +
+      '<div class="card" style="flex:1 1 340px"><h2 style="font-size:20px">To watch</h2><div class="sub" style="margin-bottom:6px">Tap a number to see the businesses.</div>' + watch + '</div></section>' +
+      '<section class="card"><h2 style="font-size:20px">Latest changes</h2><div class="sub" style="margin-bottom:8px">New subscriptions, renewals, cancellations and refunds, newest first.</div><div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Date</th><th class="n">A month</th><th>Updated</th></tr></thead><tbody>' + recent + '</tbody></table></div></section>' +
+      '<div class="card sm2">Amounts are App Store prices before Apple\'s share and sales tax. What Apple actually pays out, and when, is in App Store Connect under Payments and Financial Reports.</div>';
+    return shell('revenue', body, { title: 'Revenue', sub: 'Subscriptions bought in the app through Apple.' });
   }
 
   // ---------- drawer ----------
@@ -569,10 +617,11 @@
       '<div><div class="kv" style="border-top:0"><span>Owner</span><span>' + esc(b.owner_email || '-') + '</span></div><div class="kv"><span>Industry</span><span>' + esc(vname(b.vertical)) + ' &middot; ' + esc((b.categories || []).join(', ')) + '</span></div><div class="kv"><span>Joined</span><span>' + dateText(b.created_at) + '</span></div>' +
       (pending ? '<div class="kv"><span>Waiting</span><span class="' + (b.waiting_hours >= GOAL_HOURS ? 'bad' : '') + '">' + esc(b.waiting_hours + ' of ' + GOAL_HOURS + ' hours') + '</span></div>' : '') +
       '<div class="kv"><span>Happy hour</span><span>' + hhPill(b.hh_status) + '</span></div>' +
-      '<div class="kv"><span>Wants a plan</span><span>' + esc(b.wants_plan && b.wants_plan.length ? b.wants_plan.join(', ') : 'No') + '</span></div>' +
+      '<div class="kv"><span>Subscription</span><span>' + (b.sub ? esc(productName(b.sub.product_id)) + ' ' + subPill(b.sub) + '<div class="sm2">' + esc(subWhen(b.sub)) + (b.paid_cents ? ', ' + money(b.paid_cents) + ' a month' : '') + '</div>' : (b.comped ? 'None. This plan was given by an admin.' : 'None')) + '</span></div>' +
       '<div class="kv"><span>Zambux, 30 days</span><span>' + num(b.deals_30d) + ' (last ' + esc(dateText(b.last_deal_at)) + ')</span></div>' +
       '<div class="kv"><span>Grabs / scanned, 30 days</span><span>' + num(b.grabs_30d) + ' / ' + num(b.redeemed_30d) + (b.show_up_pct != null ? ' (' + b.show_up_pct + '%)' : '') + '</span></div></div>' +
-      '<label class="field"><span class="lbl">Plan</span><select id="d-plan" style="width:100%"><option value="free"' + (b.plan === 'free' ? ' selected' : '') + '>Free</option><option value="starter"' + (b.plan === 'starter' ? ' selected' : '') + '>Starter</option><option value="pro"' + (b.plan === 'pro' ? ' selected' : '') + '>Pro</option></select></label>' +
+      '<label class="field"><span class="lbl">Plan</span><select id="d-plan" style="width:100%"><option value="free"' + (b.plan === 'free' ? ' selected' : '') + '>Free</option><option value="starter"' + (b.plan === 'starter' ? ' selected' : '') + '>Starter</option><option value="pro"' + (b.plan === 'pro' ? ' selected' : '') + '>Pro</option></select>' +
+        (b.sub && (b.sub.status === 1 || b.sub.status === 4) && b.sub.environment === 'Production' ? '<span class="sm2" style="display:block;margin-top:4px">They pay through Apple. Changing the plan here doesn\'t change or stop their payment, and Apple\'s next update sets the plan back. They cancel in their iPhone\'s Settings.</span>' : '') + '</label>' +
       '<div id="d-tabc"></div><div id="d-msg" role="alert"></div>' + actions + '</aside>';
   }
 
@@ -645,9 +694,6 @@
       };
       Array.prototype.forEach.call(document.querySelectorAll('[data-rep-ok]'), function (b) { b.onclick = function () { close(b, 'resolved'); }; });
       Array.prototype.forEach.call(document.querySelectorAll('[data-rep-no]'), function (b) { b.onclick = function () { close(b, 'dismissed'); }; });
-    }
-    if (r.page === 'revenue') {
-      var cv = $('conv'); if (cv) cv.oninput = function () { var p = Math.max(0, Math.min(100, parseFloat(cv.value) || 0)), extra = Math.round(state.overview.plan_interest.value_cents * p / 100); $('conv-out').textContent = money(extra); $('conv-total').textContent = money(state.overview.projected_mrr_cents + extra); };
     }
     if (state.drawer) bindDrawer(r);
   }
