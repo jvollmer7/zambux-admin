@@ -93,9 +93,9 @@
       var deals = pending ? 0 : (i % 7 === 0 ? 0 : 3 + (i % 9)), grabs = deals * 5, red = Math.round(grabs * (0.6 + (i % 5) * 0.07));
       rows.push({
         id: 'demo-' + i, name: name, street: (100 + i * 7) + ' S Congress Ave', zip: ['78704', '78701', '78702', '78751'][i % 4], city: 'Austin',
-        vertical: i % 6 === 0 ? 'fitness' : (i % 5 === 0 ? 'beauty_wellness' : 'food_drink'), categories: ['Tacos'], verified: !pending, plan: plan, regulated_approved: false,
+        vertical: i % 6 === 0 ? 'fitness' : (i % 5 === 0 ? 'beauty_wellness' : 'food_drink'), categories: ['Tacos & Mexican'], verified: !pending, plan: plan, regulated_approved: false,
         created_at: new Date(now - (pending ? hrs * 3600e3 : (30 + i * 5) * 86400e3)).toISOString(),
-        owner_email: name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14) + '@example.com', deals_30d: deals, grabs_30d: grabs, redeemed_30d: red,
+        owner_email: i === 2 ? 'q8m3v2zk5t@privaterelay.appleid.com' : name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14) + '@example.com', deals_30d: deals, grabs_30d: grabs, redeemed_30d: red,
         last_deal_at: deals ? new Date(now - 86400e3 * (i % 20)).toISOString() : null, wants_plan: (i % 4 === 0 && plan === 'free') ? ['pro'] : [],
         profile_done: !(pending && i % 3 === 1), hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
       });
@@ -171,7 +171,7 @@
       summary: { scored_customers: 412, low_customers: 3, average_pct: 81, open_reports: 2, flagged_businesses: 2 },
       customers: [
         { id: 'c1', email: 'grabber99@example.com', joined_at: iso(40), finished: 14, came: 2, missed: 12, pct: 14, last_grab_at: iso(1), places: 9, open_grabs: 3 },
-        { id: 'c2', email: 'sam.t@example.com', joined_at: iso(70), finished: 9, came: 3, missed: 6, pct: 33, last_grab_at: iso(4), places: 4, open_grabs: 0 },
+        { id: 'c2', email: 'x7k2m9qp4r@privaterelay.appleid.com', joined_at: iso(70), finished: 9, came: 3, missed: 6, pct: 33, last_grab_at: iso(4), places: 4, open_grabs: 0 },
         { id: 'c3', email: 'jordan.l@example.com', joined_at: iso(25), finished: 6, came: 3, missed: 3, pct: 50, last_grab_at: iso(2), places: 3, open_grabs: 1 }
       ],
       businesses: [
@@ -282,7 +282,7 @@
     var queue = o.queue.length ? o.queue.map(function (q) {
       var pct = Math.min(100, Math.round(100 * q.waiting_hours / GOAL_HOURS)), late = q.waiting_hours >= GOAL_HOURS, hot = q.waiting_hours >= 36;
       return '<a href="#/businesses?view=pending&sort=waiting&open=' + encodeURIComponent(q.id) + '" style="display:block;text-decoration:none;color:inherit;padding:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(q.name) + '</b><span class="' + (hot ? 'bad' : '') + '">' + esc(hoursText(q.waiting_hours)) + ' waiting</span></div>' +
-        '<div class="sm2">' + esc(vname(q.vertical)) + ', ' + esc(q.zip) + (q.owner_email ? ', ' + esc(q.owner_email) : '') + '</div>' +
+        '<div class="sm2">' + esc(vname(q.vertical)) + ', ' + esc(q.zip) + (q.owner_email ? ', ' + emailText(q.owner_email) : '') + '</div>' +
         '<div class="track" style="margin-top:6px"><div class="fill" style="width:' + pct + '%;background:' + (hot ? '#C4263B' : '#0B2545') + '"></div></div>' + (late ? '<div class="bad" style="font-size:12px;margin-top:2px">Past the ' + GOAL_HOURS + ' hour goal</div>' : '') + '</a>';
     }).join('') : '<div class="sm2">Nobody is waiting. Nice.</div>';
 
@@ -441,7 +441,7 @@
 
     var reps = w.open_reports.length ? w.open_reports.map(function (r) {
       return '<div style="border-top:1px solid #DCE2EC;padding:14px 0"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><div><b>' + esc(r.business) + '</b> &middot; ' + esc(r.deal) +
-        '<div class="sm2">' + esc(reasonText(r.reason)) + ' &middot; ' + esc(dateText(r.created_at)) + (r.reporter ? ' &middot; from ' + esc(r.reporter) : '') + '</div></div>' +
+        '<div class="sm2">' + esc(reasonText(r.reason)) + ' &middot; ' + esc(dateText(r.created_at)) + (r.reporter ? ' &middot; from ' + emailText(r.reporter) : '') + '</div></div>' +
         '<div style="display:flex;gap:8px;align-items:flex-start"><button class="btn pri sm" data-rep-ok="' + esc(r.id) + '">Resolved</button><button class="btn sm" data-rep-no="' + esc(r.id) + '">Dismiss</button></div></div>' +
         (r.note ? '<div style="margin-top:8px;padding:10px 12px;background:#F4F7FB;border-radius:10px">' + esc(r.note) + '</div>' : '') + '</div>';
     }).join('') : '<div class="sm2" style="padding:8px 0">No open reports.</div>';
@@ -454,7 +454,7 @@
     var bizCard = '<section class="card"><h2 style="font-size:20px">Businesses with reports</h2><div class="sub" style="margin-bottom:8px">Last 90 days. Repeated reports of the same kind are the ones to act on.</div><div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th class="n">Reports</th><th class="n">Open</th><th>Reasons</th><th>Latest</th></tr></thead><tbody>' + biz + '</tbody></table></div></section>';
 
     var cust = w.customers.length ? w.customers.map(function (c) {
-      return '<tr><td><b>' + esc(c.email || 'Deleted account') + '</b><div class="sm2">joined ' + esc(dateText(c.joined_at)) + '</div></td><td class="n"><span class="' + (c.pct < 40 ? 'bad' : '') + '">' + c.pct + '%</span></td><td class="n">' + num(c.came) + ' of ' + num(c.finished) + '</td><td class="n">' + num(c.missed) + '</td><td class="n">' + num(c.places) + '</td><td class="n">' + num(c.open_grabs) + '</td><td>' + esc(dateText(c.last_grab_at)) + '</td></tr>';
+      return '<tr><td><b>' + (c.email ? emailText(c.email) : 'Deleted account') + '</b><div class="sm2">joined ' + esc(dateText(c.joined_at)) + '</div></td><td class="n"><span class="' + (c.pct < 40 ? 'bad' : '') + '">' + c.pct + '%</span></td><td class="n">' + num(c.came) + ' of ' + num(c.finished) + '</td><td class="n">' + num(c.missed) + '</td><td class="n">' + num(c.places) + '</td><td class="n">' + num(c.open_grabs) + '</td><td>' + esc(dateText(c.last_grab_at)) + '</td></tr>';
     }).join('') : '<tr><td colspan="7" class="sm2" style="padding:16px 10px">Nobody is below 60%.</td></tr>';
     var custCard = '<section class="card"><h2 style="font-size:20px">Customers who often don\'t show up</h2><div class="sub" style="margin-bottom:8px">Below 60% of their last 20 finished grabs (5 or more). Grabs they let go don\'t count. Customers don\'t see this list.</div><div class="tablewrap"><table class="t"><thead><tr><th>Customer</th><th class="n">Show-up</th><th class="n">Came in</th><th class="n">Missed</th><th class="n">Places</th><th class="n">Open grabs</th><th>Last grab</th></tr></thead><tbody>' + cust + '</tbody></table></div></section>';
 
@@ -515,6 +515,13 @@
     var live = s.status === 1 || s.status === 4 || s.status === 3;
     return (live ? (s.auto_renew === false ? 'Ends ' : s.status === 3 ? 'Was due ' : 'Renews ') : 'Ended ') + dateText(s.expires_at);
   }
+  // Apple's Hide My Email gives a random forwarding address. Mail still reaches the person; the tag says why it looks odd.
+  function hiddenApple(e) { return /@privaterelay\.appleid\.com$/i.test(e || ''); }
+  // In lists the random address is replaced by a badge (hover shows the address). The business drawer keeps the address
+  // under the badge, because mail sent to it still reaches the owner.
+  function appleBadge(e) { return '<span title="' + esc(e) + '">' + pill('Apple sign-in', '#0B2545', '#fff') + '</span>'; }
+  function emailText(e) { return hiddenApple(e) ? appleBadge(e) : esc(e); }
+  function emailFull(e) { return hiddenApple(e) ? appleBadge(e) + '<div class="sm2" style="margin-top:4px">Email hidden by Apple. Mail to ' + esc(e) + ' still reaches them.</div>' : esc(e); }
   function pill(text, bg, fg) { return '<span class="pill" style="background:' + bg + ';color:' + fg + '">' + esc(text) + '</span>'; }
   function planPill(p) { return p === 'pro' ? pill('Pro', '#0B2545', '#fff') : p === 'starter' ? pill('Starter', '#D6E6FB', '#0B2545') : pill('Free', '#E6EEF9', '#0B2545'); }
   var HH = { waiting: ['Waiting for review', '#FFF1E0', '#7A3A00'], live: ['Live', '#DCFCE7', '#14532D'], paused: ['Paused', '#FDE8E8', '#8A1C1C'],
@@ -559,7 +566,7 @@
       table = '<div class="tablewrap"><table class="t"><thead><tr><th>Business</th><th>Plan</th><th>Status</th><th>Happy hour</th><th class="n">Zambux, 30d</th><th class="n">Show-up</th><th class="n">Pays a month</th></tr></thead><tbody>' +
         L.rows.map(function (b) {
           var open = state.drawer && state.drawer.id === b.id;
-          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + esc(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.comped ? ' <span class="sm2">not paying</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td>' + hhPill(b.hh_status) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + (b.paid_cents ? '<b>' + money(b.paid_cents) + '</b>' : '<span class="sm2">-</span>') + (b.sub ? '<div style="margin-top:4px">' + subPill(b.sub) + '</div>' : '') + '</td></tr>';
+          return '<tr class="row' + (open ? ' sel' : '') + '" data-open="' + esc(b.id) + '" tabindex="0"><td><b>' + esc(b.name) + '</b><div class="sm2">' + esc(vname(b.vertical)) + ', ' + esc(b.zip) + (b.owner_email ? ', ' + emailText(b.owner_email) : '') + '</div></td><td>' + planPill(b.plan) + (b.comped ? ' <span class="sm2">not paying</span>' : '') + '</td><td>' + statusPill(b) + (b.waiting_hours != null ? '<div class="sm2 ' + (b.waiting_hours >= 36 ? 'bad' : '') + '">' + esc(hoursText(b.waiting_hours)) + ' waiting</div>' : '') + permitTag(b.id) + '</td><td>' + hhPill(b.hh_status) + '</td><td class="n">' + num(b.deals_30d) + '</td><td class="n">' + (b.show_up_pct == null ? '-' : b.show_up_pct + '%') + '</td><td class="n">' + (b.paid_cents ? '<b>' + money(b.paid_cents) + '</b>' : '<span class="sm2">-</span>') + (b.sub ? '<div style="margin-top:4px">' + subPill(b.sub) + '</div>' : '') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     var total = L ? L.total : 0, from = total ? (f.page - 1) * f.size + 1 : 0, to = Math.min(total, f.page * f.size), pages = Math.max(1, Math.ceil(total / f.size));
@@ -614,7 +621,7 @@
     return '<div class="drawer-bg" id="d-bg"></div><aside class="drawer" role="dialog" aria-label="' + esc(b.name) + '">' +
       '<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><div class="lbl">Business</div><h2 style="font-size:22px">' + esc(b.name) + '</h2><div class="sm2">' + esc(b.street) + ', ' + esc(b.city || 'Austin') + ' ' + esc(b.zip) + '</div></div><button class="btn sm" id="d-close" aria-label="Close">Close</button></div>' +
       '<div>' + statusPill(b) + ' ' + planPill(b.plan) + '</div>' +
-      '<div><div class="kv" style="border-top:0"><span>Owner</span><span>' + esc(b.owner_email || '-') + '</span></div><div class="kv"><span>Industry</span><span>' + esc(vname(b.vertical)) + ' &middot; ' + esc((b.categories || []).join(', ')) + '</span></div><div class="kv"><span>Joined</span><span>' + dateText(b.created_at) + '</span></div>' +
+      '<div><div class="kv" style="border-top:0"><span>Owner</span><span>' + (b.owner_email ? emailFull(b.owner_email) : '-') + '</span></div><div class="kv"><span>Industry</span><span>' + esc(vname(b.vertical)) + ' &middot; ' + esc((b.categories || []).join(', ')) + '</span></div><div class="kv"><span>Joined</span><span>' + dateText(b.created_at) + '</span></div>' +
       (pending ? '<div class="kv"><span>Waiting</span><span class="' + (b.waiting_hours >= GOAL_HOURS ? 'bad' : '') + '">' + esc(b.waiting_hours + ' of ' + GOAL_HOURS + ' hours') + '</span></div>' : '') +
       '<div class="kv"><span>Happy hour</span><span>' + hhPill(b.hh_status) + '</span></div>' +
       '<div class="kv"><span>Subscription</span><span>' + (b.sub ? esc(productName(b.sub.product_id)) + ' ' + subPill(b.sub) + '<div class="sm2">' + esc(subWhen(b.sub)) + (b.paid_cents ? ', ' + money(b.paid_cents) + ' a month' : '') + '</div>' : (b.comped ? 'None. This plan was given by an admin.' : 'None')) + '</span></div>' +
