@@ -97,7 +97,7 @@
         created_at: new Date(now - (pending ? hrs * 3600e3 : (30 + i * 5) * 86400e3)).toISOString(),
         owner_email: i === 2 ? 'q8m3v2zk5t@privaterelay.appleid.com' : name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14) + '@example.com', deals_30d: deals, grabs_30d: grabs, redeemed_30d: red,
         last_deal_at: deals ? new Date(now - 86400e3 * (i % 20)).toISOString() : null, wants_plan: (i % 4 === 0 && plan === 'free') ? ['pro'] : [],
-        profile_done: !(pending && i % 3 === 1), hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 9900 : plan === 'starter' ? 4900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
+        profile_done: !(pending && i % 3 === 1), hh_status: pending ? 'none' : ['none', 'none', 'live', 'waiting', 'paused', 'sent_back', 'ended'][i % 7], mrr_cents: plan === 'pro' ? 12900 : plan === 'starter' ? 7900 : 0, show_up_pct: grabs ? Math.round(100 * red / Math.max(grabs - 1, 1)) : null, waiting_hours: hrs
       });
       var r = rows[rows.length - 1];
       if (plan !== 'free' && i % 11 !== 0) {
@@ -111,7 +111,7 @@
     }
     return rows;
   }
-  var SUB_PRICE = { 'com.zambux.Zambux.starter.monthly': 4900, 'com.zambux.Zambux.starter.founding': 3900, 'com.zambux.Zambux.pro.monthly': 9900, 'com.zambux.Zambux.pro.founding': 7900 };
+  var SUB_PRICE = { 'com.zambux.Zambux.starter.monthly': 7900, 'com.zambux.Zambux.starter.founding': 4900, 'com.zambux.Zambux.pro.monthly': 12900, 'com.zambux.Zambux.pro.founding': 9900 };
   function demoFilter(f) {
     var r = demoRows.filter(function (b) {
       if (f.status === 'approved' && !b.verified) return false;
@@ -190,15 +190,15 @@
     return {
       overview: function () {
         var all = demoRows, pend = all.filter(function (b) { return !b.verified; }), by = function (pl) { return all.filter(function (b) { return b.plan === pl; }).length; };
-        var mrr = by('starter') * 4900 + by('pro') * 9900, ind = {};
+        var mrr = by('starter') * 7900 + by('pro') * 12900, ind = {};
         all.forEach(function (b) { ind[b.vertical] = ind[b.vertical] || { vertical: b.vertical, businesses: 0, mrr_cents: 0 }; ind[b.vertical].businesses++; ind[b.vertical].mrr_cents += b.mrr_cents; });
         var interest = all.filter(function (b) { return b.wants_plan.length; });
         var paid = all.filter(function (b) { return b.paid_cents; }), live = all.filter(function (b) { return b.sub && b.sub.status !== 2 && b.sub.status !== 5; });
         var payingIn = function (t) { return paid.filter(function (b) { return b.sub.tier === t; }).length; }, sum = function (list) { return list.reduce(function (a, b) { return a + b.paid_cents; }, 0); };
         mrr = sum(paid); Object.keys(ind).forEach(function (k) { ind[k].mrr_cents = sum(paid.filter(function (b) { return b.vertical === k; })); });
         var recent = live.slice(0, 9).map(function (b) { return Object.assign({ business_id: b.id, name: b.name, cents: SUB_PRICE[b.sub.product_id], updated_at: b.sub.created_at }, b.sub); });
-        recent.splice(2, 0, { business_id: 'demo-x', name: 'Allandale Books 3', product_id: 'com.zambux.Zambux.starter.monthly', tier: 'starter', status: 2, auto_renew: false, expires_at: new Date(Date.now() - 86400e3 * 2).toISOString(), environment: 'Production', cents: 4900, updated_at: new Date(Date.now() - 86400e3 * 2).toISOString() });
-        recent.push({ business_id: 'demo-t', name: 'My test business', product_id: 'com.zambux.Zambux.pro.monthly', tier: 'pro', status: 1, auto_renew: true, expires_at: new Date(Date.now() + 3600e3).toISOString(), environment: 'Sandbox', cents: 9900, updated_at: new Date().toISOString() });
+        recent.splice(2, 0, { business_id: 'demo-x', name: 'Allandale Books 3', product_id: 'com.zambux.Zambux.starter.monthly', tier: 'starter', status: 2, auto_renew: false, expires_at: new Date(Date.now() - 86400e3 * 2).toISOString(), environment: 'Production', cents: 7900, updated_at: new Date(Date.now() - 86400e3 * 2).toISOString() });
+        recent.push({ business_id: 'demo-t', name: 'My test business', product_id: 'com.zambux.Zambux.pro.monthly', tier: 'pro', status: 1, auto_renew: true, expires_at: new Date(Date.now() + 3600e3).toISOString(), environment: 'Sandbox', cents: 12900, updated_at: new Date().toISOString() });
         recent.sort(function (a, b) { return new Date(b.updated_at) - new Date(a.updated_at); });
         return p({
           subscriptions: { paying: paid.length, starter: payingIn('starter'), pro: payingIn('pro'), founding: paid.filter(function (b) { return /founding$/.test(b.sub.product_id); }).length, mrr_cents: mrr,
@@ -206,7 +206,7 @@
             ended_30d: 1, comped: all.filter(function (b) { return b.comped; }).length, test: 1,
             by_product: paid.reduce(function (a, b) { a[b.sub.product_id] = (a[b.sub.product_id] || 0) + 1; return a; }, {}), recent: recent },
           businesses: { total: all.length, approved: all.length - pend.length, pending: pend.length }, by_plan: { free: by('free'), starter: by('starter'), pro: by('pro') },
-          projected_mrr_cents: mrr, prices: { starter: 4900, pro: 9900 }, plan_interest: { businesses: interest.length, starter: 0, pro: interest.length, value_cents: interest.length * 9900 },
+          projected_mrr_cents: mrr, prices: { starter: 7900, pro: 12900 }, plan_interest: { businesses: interest.length, starter: 0, pro: interest.length, value_cents: interest.length * 12900 },
           activity_30d: { deals: 412, grabs: 2210, redeemed: 1790, settled: 2204 }, open_reports: 2,
           queue: pend.sort(function (a, b) { return b.waiting_hours - a.waiting_hours; }).slice(0, 8).map(function (b) { return { id: b.id, name: b.name, vertical: b.vertical, zip: b.zip, owner_email: b.owner_email, waiting_hours: b.waiting_hours }; }),
           by_industry: Object.keys(ind).map(function (k) { return ind[k]; }).sort(function (a, b) { return b.businesses - a.businesses; }),
@@ -227,7 +227,7 @@
       approve: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = true; b.waiting_hours = null; return p({}); },
       unverify: function (id) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.verified = false; b.waiting_hours = 1; return p({}); },
       reject: function (id) { demoRows = demoRows.filter(function (x) { return x.id !== id; }); return p({}); },
-      setTier: function (id, tier) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.plan = tier; b.mrr_cents = tier === 'pro' ? 9900 : tier === 'starter' ? 4900 : 0; b.comped = tier !== 'free' && !b.paid_cents; return p({}); },
+      setTier: function (id, tier) { var b = demoRows.filter(function (x) { return x.id === id; })[0]; b.plan = tier; b.mrr_cents = tier === 'pro' ? 12900 : tier === 'starter' ? 7900 : 0; b.comped = tier !== 'free' && !b.paid_cents; return p({}); },
       waitlist: function () { return p({ total: 14, by_city: [{ city: 'Dallas', total: 7, businesses: 5, customers: 2, latest: new Date().toISOString() }, { city: 'Houston', total: 4, businesses: 3, customers: 1, latest: new Date().toISOString() }, { city: 'San Antonio', total: 3, businesses: 2, customers: 1, latest: new Date().toISOString() }], recent: [] }); }
     };
   }
@@ -584,7 +584,7 @@
       kpi('After Apple\'s share', money(net), 'About 85% (Small Business Program, 15% to Apple)') +
       kpi('Yearly run rate', money(s.mrr_cents * 12), 'Monthly revenue times 12') +
       kpi('Cancelling', num(s.ending), 'Still paying until their end date, then back to Free');
-    var PRODUCTS = [['com.zambux.Zambux.starter.monthly', 'Starter', 4900], ['com.zambux.Zambux.starter.founding', 'Starter, founding', 3900], ['com.zambux.Zambux.pro.monthly', 'Pro', 9900], ['com.zambux.Zambux.pro.founding', 'Pro, founding', 7900]];
+    var PRODUCTS = [['com.zambux.Zambux.starter.monthly', 'Starter', 7900], ['com.zambux.Zambux.starter.founding', 'Starter, founding', 4900], ['com.zambux.Zambux.pro.monthly', 'Pro', 12900], ['com.zambux.Zambux.pro.founding', 'Pro, founding', 9900]];
     var prodRows = PRODUCTS.map(function (x) { var n = bp[x[0]] || 0; return '<tr><td><b>' + x[1] + '</b></td><td class="n">' + money(x[2]) + '</td><td class="n">' + num(n) + '</td><td class="n">' + money(n * x[2]) + '</td></tr>'; }).join('') +
       '<tr><td><b>Total</b></td><td></td><td class="n"><b>' + num(s.paying) + '</b></td><td class="n"><b>' + money(s.mrr_cents) + '</b></td></tr>';
     var watch = [['Cancelling', s.ending, 'They turned off renewal. Their plan ends on the end date.', 'ending'],
