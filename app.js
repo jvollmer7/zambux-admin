@@ -826,7 +826,7 @@
       var stale = ((res.data && res.data.all) || []).filter(function (x) { return x.status !== 'verified'; });
       return Promise.all(stale.map(function (x) { return sb.auth.mfa.unenroll({ factorId: x.id }); }));
     }).then(function () {
-      return sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Zambux Admin' });
+      return sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Zambux Admin', issuer: 'Zambux Admin' })   // the name authenticator apps show;
     }).then(function (res) {
       if (res.error) throw res.error;
       var t = res.data.totp || {};
