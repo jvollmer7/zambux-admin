@@ -774,10 +774,71 @@
     document.getElementById('login').onsubmit = function (e) {
       e.preventDefault(); var b = document.getElementById('go'); b.disabled = true; b.textContent = 'Signing in…';
       sb.auth.signInWithPassword({ email: document.getElementById('em').value.trim(), password: document.getElementById('pw').value }).then(function (res) {
-        if (res.error) throw res.error; return afterSignIn(res.data.user);
+        if (res.error) throw res.error; return secondStep(res.data.user);
       }).catch(function (err) { renderLogin(friendly(err)); });
     };
   }
+
+  // ---------- two-step sign-in (authenticator app codes) ----------
+  // Every admin must use a 6-digit code from an authenticator app after the password. Once an admin has set one up,
+  // the database only treats them as an admin when they've entered a code (migration 073), so a stolen password alone
+  // isn't enough. Lost the phone? In Supabase: Authentication > Users > the admin > remove the MFA factor, then set it up again.
+  function secondStep(user) {
+    return sb.auth.mfa.getAuthenticatorAssuranceLevel().then(function (res) {
+      if (res.error) throw res.error;
+      var a = res.data || {};
+      if (a.currentLevel === 'aal2') return afterSignIn(user);
+      if (a.nextLevel === 'aal2') return renderCode(user);
+      return renderEnroll(user);
+    });
+  }
+  function codeForm(title, sub, extra) {
+    return '<div class="login"><div class="brand" style="padding:0;color:#0B2545">Zambux <span>Admin</span></div><form class="card" id="mfa"><h1 style="font-size:22px">' + title + '</h1><div class="sub">' + sub + '</div>' + (extra || '') +
+      '<div class="err" role="alert" id="mfaerr" hidden></div>' +
+      '<label class="field"><span class="lbl">6-digit code</span><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>' +
+      '<button class="btn pri" id="mfago" type="submit">Continue</button>' +
+      '<button class="btn" type="button" id="mfaout">Sign out</button>' +
+      '<div class="sub" style="font-size:12px">Lost your phone? In Supabase, open Authentication, Users, your account, and remove the two-step factor. Then sign in and set it up again.</div></form></div>';
+  }
+  function showCodeError(m) { var e = document.getElementById('mfaerr'); e.textContent = m; e.hidden = false; var b = document.getElementById('mfago'); b.disabled = false; b.textContent = 'Continue'; }
+  function wireCode(factorId, user) {
+    document.getElementById('mfaout').onclick = signOut;
+    var input = document.getElementById('code'); input.focus();
+    document.getElementById('mfa').onsubmit = function (e) {
+      e.preventDefault(); var b = document.getElementById('mfago'); b.disabled = true; b.textContent = 'Checking…';
+      sb.auth.mfa.challengeAndVerify({ factorId: factorId, code: input.value.trim() }).then(function (res) {
+        if (res.error) throw res.error; return afterSignIn(user);
+      }).catch(function () { showCodeError('That code didn\'t work. Codes change every 30 seconds: try the newest one.'); input.select(); });
+    };
+  }
+  function renderCode(user) {
+    return sb.auth.mfa.listFactors().then(function (res) {
+      if (res.error) throw res.error;
+      var f = ((res.data && res.data.totp) || []).filter(function (x) { return x.status === 'verified'; })[0];
+      if (!f) return renderEnroll(user);
+      $app.innerHTML = codeForm('Enter your code', 'Open your authenticator app and type the 6-digit code for Zambux Admin.');
+      wireCode(f.id, user);
+    });
+  }
+  function renderEnroll(user) {
+    // Clear any half-finished setup first, so a new QR code can be made.
+    return sb.auth.mfa.listFactors().then(function (res) {
+      var stale = ((res.data && res.data.all) || []).filter(function (x) { return x.status !== 'verified'; });
+      return Promise.all(stale.map(function (x) { return sb.auth.mfa.unenroll({ factorId: x.id }); }));
+    }).then(function () {
+      return sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Zambux Admin' });
+    }).then(function (res) {
+      if (res.error) throw res.error;
+      var t = res.data.totp || {};
+      var qr = String(t.qr_code || '');
+      var img = qr.indexOf('data:image/svg+xml') === 0 ? '<img alt="QR code for your authenticator app" style="width:200px;height:200px;align-self:center;background:#fff;border-radius:12px" src="' + esc(qr) + '">' : '';
+      var extra = '<ol class="sub" style="margin:0;padding-left:18px;line-height:1.5"><li>Open an authenticator app on your phone (the iPhone Passwords app, Google Authenticator, 1Password or Authy).</li><li>Add a new code by scanning this QR code.</li><li>Type the 6-digit code it shows.</li></ol>' + img +
+        '<div class="sub" style="font-size:12px">Can\'t scan? Enter this key instead: <code style="user-select:all;word-break:break-all">' + esc(t.secret || '') + '</code></div>';
+      $app.innerHTML = codeForm('Set up two-step sign-in', 'Admin accounts need a code from your phone as well as the password, so a stolen password alone can\'t get in.', extra);
+      wireCode(res.data.id, user);
+    });
+  }
+
   function afterSignIn(user) {
     return sb.from('admins').select('user_id').eq('user_id', user.id).then(function (res) {
       if (res.error || !res.data || !res.data.length) { return sb.auth.signOut().then(function () { renderLogin('This account is not an admin.'); }); }
@@ -794,7 +855,7 @@
     sb = window.supabase.createClient(window.ZAMBUX_ADMIN.url, window.ZAMBUX_ADMIN.key, { auth: { persistSession: true, autoRefreshToken: true } });
     sb.auth.getSession().then(function (res) {
       var s = res.data && res.data.session;
-      if (s) return afterSignIn(s.user); renderLogin();
+      if (s) return secondStep(s.user); renderLogin();
     }).catch(function () { renderLogin(); });
   }
 })();
